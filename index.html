@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0a0a0a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="description" content="Agenda de bloques de código con calculadora científica." />
+  <title>CodeAgenda · Calculadora</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header>
+    <div class="logo">CODE<span>AGENDA</span></div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-panel="agenda" role="tab" aria-selected="true">Agenda</button>
+      <button class="tab" data-panel="calculadora" role="tab" aria-selected="false">Calculadora</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="panel-agenda" class="panel active" role="tabpanel">
+      <div class="agenda-header">
+        <h2>Bloques guardados</h2>
+        <button class="btn-add" id="btn-add-block" type="button">+ Nuevo</button>
+      </div>
+      <div class="blocks-list" id="blocks-list"></div>
+    </section>
+
+    <section id="panel-calculadora" class="panel" role="tabpanel">
+      <div class="calc-display">
+        <div class="calc-history" id="calc-history"></div>
+        <div class="calc-result" id="calc-result">0</div>
+      </div>
+      <div class="calc-buttons" id="calc-buttons">
+        <button class="calc-btn fn" type="button" data-val="sin(">sin</button>
+        <button class="calc-btn fn" type="button" data-val="cos(">cos</button>
+        <button class="calc-btn fn" type="button" data-val="tan(">tan</button>
+        <button class="calc-btn fn" type="button" data-val="log(">log</button>
+        <button class="calc-btn fn" type="button" data-val="ln(">ln</button>
+        <button class="calc-btn fn" type="button" data-val="sqrt(">√</button>
+        <button class="calc-btn fn" type="button" data-val="^">x^y</button>
+        <button class="calc-btn fn" type="button" data-val="!">n!</button>
+        <button class="calc-btn fn" type="button" data-val="π">π</button>
+        <button class="calc-btn fn" type="button" data-val="e">e</button>
+        <button class="calc-btn" type="button" data-val="7">7</button>
+        <button class="calc-btn" type="button" data-val="8">8</button>
+        <button class="calc-btn" type="button" data-val="9">9</button>
+        <button class="calc-btn op" type="button" data-val="/">÷</button>
+        <button class="calc-btn clear" type="button" data-val="C">C</button>
+        <button class="calc-btn" type="button" data-val="4">4</button>
+        <button class="calc-btn" type="button" data-val="5">5</button>
+        <button class="calc-btn" type="button" data-val="6">6</button>
+        <button class="calc-btn op" type="button" data-val="*">×</button>
+        <button class="calc-btn op" type="button" data-val="(">(</button>
+        <button class="calc-btn" type="button" data-val="1">1</button>
+        <button class="calc-btn" type="button" data-val="2">2</button>
+        <button class="calc-btn" type="button" data-val="3">3</button>
+        <button class="calc-btn op" type="button" data-val="-">−</button>
+        <button class="calc-btn op" type="button" data-val=")">)</button>
+        <button class="calc-btn" type="button" data-val="0">0</button>
+        <button class="calc-btn" type="button" data-val=".">.</button>
+        <button class="calc-btn op" type="button" data-val="+">+</button>
+        <button class="calc-btn equals" type="button" data-val="=">=</button>
+        <button class="calc-btn fn" type="button" data-val="DEL">⌫</button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">CodeAgenda · Monochrome 3D Edition</footer>
+
+  <div class="modal-overlay" id="modal-overlay" role="dialog" aria-modal="true">
+    <div class="modal">
+      <h3 id="modal-title">Nuevo bloque</h3>
+      <input type="text" id="input-title" placeholder="Título del bloque..." />
+      <textarea id="input-code" placeholder="Pega o escribe tu código aquí..."></textarea>
+      <div class="modal-actions">
+        <button class="btn-secondary" id="btn-cancel" type="button">Cancelar</button>
+        <button class="btn-primary" id="btn-save" type="button">Guardar</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
