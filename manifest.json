@@ -1,5 +1,5 @@
 {
-  "name": "CodeAgenda PAPIROMESA-UX",
+  "name": "CodeAgenda papiromesa-ux",
   "short_name": "CodeAgenda",
   "start_url": "./",
   "scope": "./",
@@ -40,7 +40,7 @@
     {
       "action": "/open-file/",
       "accept": {
-        "text/plain": [".txt", ".js", ".html", ".css"]
+        "text/plain": [".txt", ".js", ".html", ".css", ".json"]
       }
     }
   ]
