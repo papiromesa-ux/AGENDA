@@ -167,7 +167,7 @@ if ('serviceWorker' in navigator) {
 async function registerSW() {
   if ('serviceWorker' in navigator) {
     try {
-      const reg = await navigator.serviceWorker.register('./service-worker.js');
+      const reg = await navigator.serviceWorker.register('./sw.js');
       // Registrar Background Sync
       if ('sync' in reg) {
         await reg.sync.register('sync-blocks');
