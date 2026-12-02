@@ -1,181 +1,241 @@
-'use strict';
+// ========== UTILIDADES DE SEGURIDAD ==========
+function sanitizeHTML(dirty) {
+  // DOMPurify ya está cargado globalmente (con SRI)
+  return DOMPurify.sanitize(dirty, {
+    ALLOWED_TAGS: ['b', 'i', 'em', 'strong', 'code', 'pre', 'br', 'p'],
+    ALLOWED_ATTR: []
+  });
+}
 
-const STORAGE_KEY = 'codeAgendaBlocks_v3';
-let blocks = [];
-let editingId = null;
-
-async function setupPersistentStorage() {
-  if (navigator.storage && navigator.storage.persist) {
-    try { await navigator.storage.persist(); } catch (e) {}
+function isValidURL(url) {
+  try {
+    const u = new URL(url, window.location.origin);
+    return ['https:', 'http:', 'mailto:'].includes(u.protocol);
+  } catch {
+    return false;
   }
 }
+
+// ========== ALMACENAMIENTO SEGURO ==========
+// Usamos sessionStorage (no localStorage) para tokens
+const STORAGE_KEY = 'codeagenda_blocks';
 
 function loadBlocks() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    blocks = raw ? JSON.parse(raw) : [];
-  } catch { blocks = []; }
+  const raw = sessionStorage.getItem(STORAGE_KEY);
+  return raw ? JSON.parse(raw) : [];
 }
 
-function saveBlocks() {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(blocks)); } catch (e) {}
+function saveBlocks(blocks) {
+  sessionStorage.setItem(STORAGE_KEY, JSON.stringify(blocks));
 }
 
-function escapeHtml(str) {
-  return String(str).replace(/[&<>"']/g, (m) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-  }[m]));
-}
-
-async function copyToClipboard(text) {
-  if (navigator.clipboard && window.isSecureContext) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch (err) {}
-  }
-  try {
-    const textArea = document.createElement('textarea');
-    textArea.value = text;
-    textArea.style.position = 'fixed';
-    textArea.style.opacity = '0';
-    document.body.appendChild(textArea);
-    textArea.focus();
-    textArea.select();
-    const successful = document.execCommand('copy');
-    document.body.removeChild(textArea);
-    return successful;
-  } catch (err) { return false; }
-}
-
+// ========== RENDERIZADO SEGURO ==========
 function renderBlocks() {
-  const list = document.getElementById('blocks-list');
-  list.innerHTML = '';
+  const container = document.getElementById('blocks-list');
+  const blocks = loadBlocks();
+  container.innerHTML = ''; // Limpiar
 
-  if (blocks.length === 0) {
-    list.innerHTML = '<div style="text-align:center; padding:40px 20px; color:#555; font-size:0.85rem; letter-spacing:1px; text-shadow: 0 0 10px #000;">NO HAY BLOQUES GUARDADOS.</div>';
-    return;
-  }
-
-  blocks.forEach((block) => {
+  blocks.forEach((block, index) => {
     const card = document.createElement('div');
     card.className = 'block-card';
+
+    // Sanitizar título y código (aunque sean "propios")
+    const safeTitle = sanitizeHTML(block.title);
+    const safeCode = sanitizeHTML(block.code);
+
     card.innerHTML = `
-      <div class="block-title">${escapeHtml(block.title)}</div>
-      <div class="block-code">${escapeHtml(block.code)}</div>
+      <div class="block-title">${safeTitle}</div>
+      <div class="block-code"><pre>${safeCode}</pre></div>
       <div class="block-actions">
-        <button class="btn-icon edit" data-id="${block.id}" type="button">EDITAR</button>
-        <button class="btn-icon copy" data-id="${block.id}" type="button">COPIAR</button>
-        <button class="btn-icon delete" data-id="${block.id}" type="button">BORRAR</button>
-      </div>`;
-    list.appendChild(card);
-  });
+        <button class="btn-icon edit" data-index="${index}">EDITÁ</button>
+        <button class="btn-icon copy" data-index="${index}">COPIÁ</button>
+        <button class="btn-icon delete" data-index="${index}">BORRÁ</button>
+      </div>
+    `;
 
-  list.querySelectorAll('.btn-icon.edit').forEach((btn) => {
-    btn.addEventListener('click', () => openModal(btn.dataset.id));
-  });
+    // Eventos (delegación o directos)
+    card.querySelector('.edit').addEventListener('click', () => editBlock(index));
+    card.querySelector('.copy').addEventListener('click', () => copyBlock(index));
+    card.querySelector('.delete').addEventListener('click', () => deleteBlock(index));
 
-  list.querySelectorAll('.btn-icon.copy').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const block = blocks.find((b) => b.id === btn.dataset.id);
-      if (!block) return;
-      
-      const success = await copyToClipboard(block.code);
-      if (success) {
-        btn.textContent = 'COPIADO';
-        setTimeout(() => { btn.textContent = 'COPIAR'; }, 1500);
-      } else {
-        btn.textContent = 'ERROR';
-        setTimeout(() => { btn.textContent = 'COPIAR'; }, 1500);
-      }
-    });
-  });
-
-  list.querySelectorAll('.btn-icon.delete').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      if (confirm('BORRAR PERMANENTEMENTE?')) {
-        blocks = blocks.filter((b) => b.id !== btn.dataset.id);
-        saveBlocks();
-        renderBlocks();
-      }
-    });
+    container.appendChild(card);
   });
 }
 
-function openModal(id = null) {
-  editingId = id;
-  const modal = document.getElementById('modal-overlay');
-  const titleInput = document.getElementById('input-title');
-  const codeInput = document.getElementById('input-code');
-  const modalTitle = document.getElementById('modal-title');
+// ========== CRUD ==========
+let editingIndex = null;
 
-  if (id) {
-    const block = blocks.find((b) => b.id === id);
-    if (!block) return;
-    modalTitle.textContent = 'EDITAR BLOQUE';
-    titleInput.value = block.title;
-    codeInput.value = block.code;
-  } else {
-    modalTitle.textContent = 'NUEVO BLOQUE';
-    titleInput.value = '';
-    codeInput.value = '';
-  }
-
-  modal.classList.add('active');
-  titleInput.focus();
+function openModal(title = 'NUEVO ROLLO') {
+  document.getElementById('modal-title').textContent = title;
+  document.getElementById('modal-overlay').classList.add('active');
 }
 
 function closeModal() {
   document.getElementById('modal-overlay').classList.remove('active');
-  editingId = null;
+  document.getElementById('input-title').value = '';
+  document.getElementById('input-code').value = '';
+  editingIndex = null;
 }
 
-function saveFromModal() {
-  const title = document.getElementById('input-title').value.trim() || 'SIN TITULO';
-  const code = document.getElementById('input-code').value;
+function editBlock(index) {
+  const blocks = loadBlocks();
+  const block = blocks[index];
+  document.getElementById('input-title').value = block.title;
+  document.getElementById('input-code').value = block.code;
+  editingIndex = index;
+  openModal('EDITÁ EL ROLLO');
+}
 
-  if (editingId) {
-    const block = blocks.find((b) => b.id === editingId);
-    if (block) { block.title = title; block.code = code; }
-  } else {
-    blocks.push({
-      id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-      title,
-      code
-    });
+function deleteBlock(index) {
+  if (confirm('¿Nel, de verdad querés borrar este pisto?')) {
+    const blocks = loadBlocks();
+    blocks.splice(index, 1);
+    saveBlocks(blocks);
+    renderBlocks();
   }
-
-  saveBlocks();
-  renderBlocks();
-  closeModal();
 }
 
-function initEvents() {
-  document.getElementById('btn-add-block').addEventListener('click', () => openModal());
-  document.getElementById('btn-cancel').addEventListener('click', closeModal);
-  document.getElementById('btn-save').addEventListener('click', saveFromModal);
+async function copyBlock(index) {
+  const blocks = loadBlocks();
+  const code = blocks[index].code;
+  try {
+    await navigator.clipboard.writeText(code);
+    alert('¡Ya está en el portapapeles, vos!');
+  } catch {
+    alert('No se pudo copiar, *púchica*...');
+  }
+}
 
-  document.getElementById('modal-overlay').addEventListener('click', (e) => {
-    if (e.target === e.currentTarget) closeModal();
+// ========== FILE SYSTEM ACCESS ==========
+async function openLocalFile() {
+  try {
+    const [fileHandle] = await window.showOpenFilePicker({
+      types: [
+        {
+          description: 'Archivos de código',
+          accept: { 'text/plain': ['.txt', '.js', '.html', '.css', '.json'] }
+        }
+      ],
+      multiple: false
+    });
+    const file = await fileHandle.getFile();
+    const content = await file.text();
+    document.getElementById('input-code').value = content;
+    document.getElementById('input-title').value = file.name.replace(/\.[^/.]+$/, '');
+  } catch (err) {
+    if (err.name !== 'AbortError') {
+      alert('No se abrió el archivo, *chueco*...');
+    }
+  }
+}
+
+async function saveToLocalFile(content, suggestedName = 'codigo.txt') {
+  try {
+    const handle = await window.showSaveFilePicker({
+      suggestedName,
+      types: [
+        {
+          description: 'Archivos de código',
+          accept: { 'text/plain': ['.txt', '.js', '.html', '.css'] }
+        }
+      ]
+    });
+    const writable = await handle.createWritable();
+    await writable.write(content);
+    await writable.close();
+    alert('¡Guardado, *cabal*!');
+  } catch (err) {
+    if (err.name !== 'AbortError') {
+      alert('No se pudo guardar, *púchica*...');
+    }
+  }
+}
+
+// ========== PERSISTENCIA DE ALMACENAMIENTO ==========
+async function requestPersistentStorage() {
+  if (navigator.storage && navigator.storage.persist) {
+    const isPersisted = await navigator.storage.persist();
+    console.log(`Almacenamiento persistente: ${isPersisted}`);
+  }
+}
+
+// ========== SHARE TARGET (recibir contenido) ==========
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', (event) => {
+    if (event.data.type === 'SHARED_CONTENT') {
+      const { title, code } = event.data;
+      const blocks = loadBlocks();
+      blocks.push({
+        title: title || 'Compartido',
+        code: code || ''
+      });
+      saveBlocks(blocks);
+      renderBlocks();
+      alert('¡Te compartieron un rollo, *púchica*!');
+    }
   });
 }
 
-function initServiceWorker() {
+// ========== REGISTRO DE SERVICE WORKER Y SYNC ==========
+async function registerSW() {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    try {
+      const reg = await navigator.serviceWorker.register('./service-worker.js');
+      // Registrar Background Sync (si está disponible)
+      if ('sync' in reg) {
+        await reg.sync.register('sync-blocks');
+      }
+      console.log('Service Worker registrado, *cabal*');
+    } catch (err) {
+      console.error('SW falló:', err);
+    }
   }
 }
 
-function bootstrap() {
-  setupPersistentStorage();
-  loadBlocks();
+// ========== EVENTOS DE LA UI ==========
+document.addEventListener('DOMContentLoaded', () => {
   renderBlocks();
-  initEvents();
-  initServiceWorker();
-}
+  registerSW();
+  requestPersistentStorage();
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', bootstrap);
-} else {
-  bootstrap();
-}
+  document.getElementById('btn-add-block').addEventListener('click', () => {
+    openModal();
+    // Botón extra para abrir archivo local
+    const modal = document.querySelector('.modal');
+    if (!document.getElementById('btn-open-file')) {
+      const btnOpen = document.createElement('button');
+      btnOpen.id = 'btn-open-file';
+      btnOpen.className = 'btn-secondary';
+      btnOpen.textContent = 'ABRIR ARCHIVO';
+      btnOpen.style.marginTop = '10px';
+      btnOpen.addEventListener('click', openLocalFile);
+      modal.insertBefore(btnOpen, modal.querySelector('.modal-actions'));
+    }
+  });
+
+  document.getElementById('btn-cancel').addEventListener('click', closeModal);
+
+  document.getElementById('btn-save').addEventListener('click', () => {
+    const title = document.getElementById('input-title').value.trim();
+    const code = document.getElementById('input-code').value.trim();
+    if (!title || !code) {
+      alert('¡No sea *chucho*, llená los dos campos!');
+      return;
+    }
+
+    const blocks = loadBlocks();
+    if (editingIndex !== null) {
+      blocks[editingIndex] = { title, code };
+    } else {
+      blocks.push({ title, code });
+    }
+    saveBlocks(blocks);
+    renderBlocks();
+    closeModal();
+  });
+
+  // Cerrar modal al hacer clic fuera
+  document.getElementById('modal-overlay').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeModal();
+  });
+});
