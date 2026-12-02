@@ -7,15 +7,6 @@ function sanitizeHTML(dirty) {
   });
 }
 
-function isValidURL(url) {
-  try {
-    const u = new URL(url, window.location.origin);
-    return ['https:', 'http:', 'mailto:'].includes(u.protocol);
-  } catch {
-    return false;
-  }
-}
-
 // ========== ALMACENAMIENTO SEGURO ==========
 // Usamos sessionStorage (no localStorage) para tokens
 const STORAGE_KEY = 'codeagenda_blocks';
@@ -53,7 +44,6 @@ function renderBlocks() {
       </div>
     `;
 
-    // Eventos (delegación o directos)
     card.querySelector('.edit').addEventListener('click', () => editBlock(index));
     card.querySelector('.copy').addEventListener('click', () => copyBlock(index));
     card.querySelector('.delete').addEventListener('click', () => deleteBlock(index));
@@ -106,7 +96,7 @@ async function copyBlock(index) {
   }
 }
 
-// ========== FILE SYSTEM ACCESS ==========
+// ========== FILE SYSTEM ACCESS (Fugu)[reference:3]==========
 async function openLocalFile() {
   try {
     const [fileHandle] = await window.showOpenFilePicker({
@@ -165,10 +155,7 @@ if ('serviceWorker' in navigator) {
     if (event.data.type === 'SHARED_CONTENT') {
       const { title, code } = event.data;
       const blocks = loadBlocks();
-      blocks.push({
-        title: title || 'Compartido',
-        code: code || ''
-      });
+      blocks.push({ title: title || 'Compartido', code: code || '' });
       saveBlocks(blocks);
       renderBlocks();
       alert('¡Te compartieron un rollo, *púchica*!');
@@ -181,9 +168,13 @@ async function registerSW() {
   if ('serviceWorker' in navigator) {
     try {
       const reg = await navigator.serviceWorker.register('./service-worker.js');
-      // Registrar Background Sync (si está disponible)
+      // Registrar Background Sync
       if ('sync' in reg) {
         await reg.sync.register('sync-blocks');
+      }
+      // Registrar Periodic Background Sync
+      if ('periodicSync' in reg) {
+        await reg.periodicSync.register('content-sync', { minInterval: 24 * 60 * 60 * 1000 });
       }
       console.log('Service Worker registrado, *cabal*');
     } catch (err) {
@@ -200,7 +191,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
   document.getElementById('btn-add-block').addEventListener('click', () => {
     openModal();
-    // Botón extra para abrir archivo local
     const modal = document.querySelector('.modal');
     if (!document.getElementById('btn-open-file')) {
       const btnOpen = document.createElement('button');
@@ -234,7 +224,6 @@ document.addEventListener('DOMContentLoaded', () => {
     closeModal();
   });
 
-  // Cerrar modal al hacer clic fuera
   document.getElementById('modal-overlay').addEventListener('click', (e) => {
     if (e.target === e.currentTarget) closeModal();
   });
