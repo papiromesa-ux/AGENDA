@@ -1,4 +1,4 @@
-const CACHE_NAME = 'codeagenda-v1';
+const CACHE_NAME = 'codeagenda-m2';
 const ASSETS = [
   './',
   './index.html',
