@@ -1,33 +1,51 @@
 'use strict';
 
-/* ============================================================
- *  AGENDA — Persistencia en localStorage
- * ============================================================ */
-const STORAGE_KEY = 'codeAgendaBlocks_v1';
+const STORAGE_KEY = 'codeAgendaBlocks_v3';
 let blocks = [];
 let editingId = null;
+
+async function setupPersistentStorage() {
+  if (navigator.storage && navigator.storage.persist) {
+    try { await navigator.storage.persist(); } catch (e) {}
+  }
+}
 
 function loadBlocks() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     blocks = raw ? JSON.parse(raw) : [];
-  } catch {
-    blocks = [];
-  }
+  } catch { blocks = []; }
 }
 
 function saveBlocks() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(blocks));
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(blocks)); } catch (e) {}
 }
 
 function escapeHtml(str) {
   return String(str).replace(/[&<>"']/g, (m) => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;'
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   }[m]));
+}
+
+async function copyToClipboard(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (err) {}
+  }
+  try {
+    const textArea = document.createElement('textarea');
+    textArea.value = text;
+    textArea.style.position = 'fixed';
+    textArea.style.opacity = '0';
+    document.body.appendChild(textArea);
+    textArea.focus();
+    textArea.select();
+    const successful = document.execCommand('copy');
+    document.body.removeChild(textArea);
+    return successful;
+  } catch (err) { return false; }
 }
 
 function renderBlocks() {
@@ -35,7 +53,7 @@ function renderBlocks() {
   list.innerHTML = '';
 
   if (blocks.length === 0) {
-    list.innerHTML = '<div style="text-align:center;padding:40px 20px;color:#555;font-size:.8rem;letter-spacing:1px;">No hay bloques todavía.<br>Pulsa <strong style="color:#00d4ff">+ Nuevo</strong> para empezar.</div>';
+    list.innerHTML = '<div style="text-align:center; padding:40px 20px; color:#555; font-size:0.85rem; letter-spacing:1px; text-shadow: 0 0 10px #000;">NO HAY BLOQUES GUARDADOS.</div>';
     return;
   }
 
@@ -46,9 +64,9 @@ function renderBlocks() {
       <div class="block-title">${escapeHtml(block.title)}</div>
       <div class="block-code">${escapeHtml(block.code)}</div>
       <div class="block-actions">
-        <button class="btn-icon edit" data-id="${block.id}" type="button">Editar</button>
-        <button class="btn-icon copy" data-id="${block.id}" type="button">Copiar</button>
-        <button class="btn-icon delete" data-id="${block.id}" type="button">Borrar</button>
+        <button class="btn-icon edit" data-id="${block.id}" type="button">EDITAR</button>
+        <button class="btn-icon copy" data-id="${block.id}" type="button">COPIAR</button>
+        <button class="btn-icon delete" data-id="${block.id}" type="button">BORRAR</button>
       </div>`;
     list.appendChild(card);
   });
@@ -61,19 +79,21 @@ function renderBlocks() {
     btn.addEventListener('click', async () => {
       const block = blocks.find((b) => b.id === btn.dataset.id);
       if (!block) return;
-      try {
-        await navigator.clipboard.writeText(block.code);
-        btn.textContent = '✓ Copiado';
-        setTimeout(() => { btn.textContent = 'Copiar'; }, 1200);
-      } catch {
-        btn.textContent = 'Error';
+      
+      const success = await copyToClipboard(block.code);
+      if (success) {
+        btn.textContent = 'COPIADO';
+        setTimeout(() => { btn.textContent = 'COPIAR'; }, 1500);
+      } else {
+        btn.textContent = 'ERROR';
+        setTimeout(() => { btn.textContent = 'COPIAR'; }, 1500);
       }
     });
   });
 
   list.querySelectorAll('.btn-icon.delete').forEach((btn) => {
     btn.addEventListener('click', () => {
-      if (confirm('¿Borrar este bloque permanentemente?')) {
+      if (confirm('BORRAR PERMANENTEMENTE?')) {
         blocks = blocks.filter((b) => b.id !== btn.dataset.id);
         saveBlocks();
         renderBlocks();
@@ -92,11 +112,11 @@ function openModal(id = null) {
   if (id) {
     const block = blocks.find((b) => b.id === id);
     if (!block) return;
-    modalTitle.textContent = 'Editar bloque';
+    modalTitle.textContent = 'EDITAR BLOQUE';
     titleInput.value = block.title;
     codeInput.value = block.code;
   } else {
-    modalTitle.textContent = 'Nuevo bloque';
+    modalTitle.textContent = 'NUEVO BLOQUE';
     titleInput.value = '';
     codeInput.value = '';
   }
@@ -111,7 +131,7 @@ function closeModal() {
 }
 
 function saveFromModal() {
-  const title = document.getElementById('input-title').value.trim() || 'Sin título';
+  const title = document.getElementById('input-title').value.trim() || 'SIN TITULO';
   const code = document.getElementById('input-code').value;
 
   if (editingId) {
@@ -130,106 +150,6 @@ function saveFromModal() {
   closeModal();
 }
 
-/* ============================================================
- *  CALCULADORA — Motor de evaluación
- * ============================================================ */
-const calcState = { expression: '', history: '', result: '0' };
-
-const resultEl = document.getElementById('calc-result');
-const historyEl = document.getElementById('calc-history');
-
-function updateCalcDisplay() {
-  resultEl.textContent = calcState.result;
-  historyEl.textContent = calcState.history;
-}
-
-function factorial(n) {
-  if (n < 0) return NaN;
-  if (n === 0 || n === 1) return 1;
-  let r = 1;
-  for (let i = 2; i <= n; i++) r *= i;
-  return r;
-}
-
-function evaluateExpression(expr) {
-  let sanitized = expr
-    .replace(/π/g, 'Math.PI')
-    .replace(/\be\b/g, 'Math.E')
-    .replace(/sin\(/g, 'Math.sin(')
-    .replace(/cos\(/g, 'Math.cos(')
-    .replace(/tan\(/g, 'Math.tan(')
-    .replace(/log\(/g, 'Math.log10(')
-    .replace(/ln\(/g, 'Math.log(')
-    .replace(/sqrt\(/g, 'Math.sqrt(')
-    .replace(/\^/g, '**')
-    .replace(/(\d+)!/g, 'factorial($1)');
-
-  if (!/^[\d\s+\-*/().,^!MathPIEfsincotalgqr]*$/.test(sanitized)) {
-    throw new Error('Expresión no válida');
-  }
-
-  const fn = new Function('factorial', `"use strict"; return (${sanitized});`);
-  return fn(factorial);
-}
-
-function handleCalcInput(val) {
-  if (val === 'C') {
-    calcState.expression = '';
-    calcState.result = '0';
-    calcState.history = '';
-    updateCalcDisplay();
-    return;
-  }
-
-  if (val === 'DEL') {
-    calcState.expression = calcState.expression.slice(0, -1);
-    calcState.result = calcState.expression || '0';
-    updateCalcDisplay();
-    return;
-  }
-
-  if (val === '=') {
-    try {
-      const res = evaluateExpression(calcState.expression);
-      if (isNaN(res) || !isFinite(res)) throw new Error('Resultado inválido');
-      calcState.history = calcState.expression + ' =';
-      calcState.result = String(parseFloat(res.toFixed(10)));
-      calcState.expression = calcState.result;
-    } catch {
-      calcState.result = 'Error';
-      calcState.history = calcState.expression;
-      calcState.expression = '';
-    }
-    updateCalcDisplay();
-    return;
-  }
-
-  calcState.expression += val;
-  calcState.result = calcState.expression;
-  updateCalcDisplay();
-}
-
-/* ============================================================
- *  NAVEGACIÓN POR PESTAÑAS
- * ============================================================ */
-function initTabs() {
-  document.querySelectorAll('.tab').forEach((tab) => {
-    tab.addEventListener('click', () => {
-      document.querySelectorAll('.tab').forEach((t) => {
-        t.classList.remove('active');
-        t.setAttribute('aria-selected', 'false');
-      });
-      document.querySelectorAll('.panel').forEach((p) => p.classList.remove('active'));
-      tab.classList.add('active');
-      tab.setAttribute('aria-selected', 'true');
-      document.getElementById('panel-' + tab.dataset.panel).classList.add('active');
-    });
-  });
-}
-
-/* ============================================================
- *  EVENTOS GLOBALES
- * ============================================================ */
 function initEvents() {
   document.getElementById('btn-add-block').addEventListener('click', () => openModal());
   document.getElementById('btn-cancel').addEventListener('click', closeModal);
@@ -238,49 +158,18 @@ function initEvents() {
   document.getElementById('modal-overlay').addEventListener('click', (e) => {
     if (e.target === e.currentTarget) closeModal();
   });
-
-  document.getElementById('calc-buttons').addEventListener('click', (e) => {
-    const btn = e.target.closest('.calc-btn');
-    if (!btn) return;
-    handleCalcInput(btn.dataset.val);
-  });
-
-  document.addEventListener('keydown', (e) => {
-    const calcPanel = document.getElementById('panel-calculadora');
-    if (!calcPanel.classList.contains('active')) return;
-
-    const key = e.key;
-    if (/^[0-9.]$/.test(key)) { handleCalcInput(key); e.preventDefault(); }
-    else if (key === '+') { handleCalcInput('+'); e.preventDefault(); }
-    else if (key === '-') { handleCalcInput('-'); e.preventDefault(); }
-    else if (key === '*') { handleCalcInput('*'); e.preventDefault(); }
-    else if (key === '/') { handleCalcInput('/'); e.preventDefault(); }
-    else if (key === '(') { handleCalcInput('('); e.preventDefault(); }
-    else if (key === ')') { handleCalcInput(')'); e.preventDefault(); }
-    else if (key === '^') { handleCalcInput('^'); e.preventDefault(); }
-    else if (key === 'Enter') { handleCalcInput('='); e.preventDefault(); }
-    else if (key === 'Backspace') { handleCalcInput('DEL'); e.preventDefault(); }
-    else if (key.toLowerCase() === 'c') { handleCalcInput('C'); e.preventDefault(); }
-  });
 }
 
-/* ============================================================
- *  SERVICE WORKER
- * ============================================================ */
 function initServiceWorker() {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 }
 
-/* ============================================================
- *  BOOTSTRAP
- * ============================================================ */
 function bootstrap() {
+  setupPersistentStorage();
   loadBlocks();
   renderBlocks();
-  updateCalcDisplay();
-  initTabs();
   initEvents();
   initServiceWorker();
 }
