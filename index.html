@@ -30,12 +30,10 @@
 </head>
 <body>
 
-  <!-- 10. PANTALLA DE CARGA CON HUMO -->
+  <!-- SPLASH SCREEN CON TU IMAGEN Y HUMO -->
   <div id="loader" class="loader">
     <div class="smoke"></div>
-    <div class="loader-logo">
-      <span>&lt;</span><span class="dollar">$</span><span>&gt;</span>
-    </div>
+    <img src="icon-512.png" alt="Cargando..." class="loader-img">
   </div>
 
   <header>
@@ -43,8 +41,10 @@
       <span>&lt;</span><span class="dollar">$</span><span>&gt;</span>
     </div>
     <div class="header-actions">
-      <!-- 4. BOTÓN PICTURE-IN-PICTURE (PANTALLA FLOTANTE) -->
-      <button class="btn-pip" id="btn-pip" title="Modo Flotante">⧉</button>
+      <!-- BOTÓN PANTALLA COMPLETA (SVG en vez de emoji) -->
+      <button class="btn-icon-header" id="btn-fullscreen" title="Pantalla Completa">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"></path></svg>
+      </button>
       <button class="btn-add" id="btn-add-block" type="button">+ NUEVO PISTO</button>
     </div>
   </header>
@@ -53,19 +53,18 @@
     <div class="blocks-list" id="blocks-list"></div>
   </main>
 
-  <!-- 9. BOTÓN FLOTANTE DE ACCESIBILIDAD -->
-  <button id="btn-accessibility" class="fab-accessibility" title="Accesibilidad">♿</button>
-  <div id="accessibility-menu" class="accessibility-menu">
-    <button id="btn-text-up">A+</button>
-    <button id="btn-text-down">A-</button>
-    <button id="btn-contrast">🌗</button>
-  </div>
-
+  <!-- MODAL CORREGIDO CON CAMPO DE EXTENSIÓN -->
   <div class="modal-overlay" id="modal-overlay" role="dialog">
     <div class="modal">
       <h3 id="modal-title">NUEVO ROLLO</h3>
-      <input type="text" id="input-title" placeholder="PONELE UN NOMBRE, PUES..." autocomplete="off" />
+      
+      <div class="input-group">
+        <input type="text" id="input-title" placeholder="NOMBRE DEL ARCHIVO..." autocomplete="off" />
+        <input type="text" id="input-extension" placeholder=".rs" autocomplete="off" />
+      </div>
+      
       <textarea id="input-code" placeholder="PEGÁ O ESCRIBÍ EL CÓDIGO AQUÍ, VOS..."></textarea>
+      
       <div class="modal-actions">
         <button class="btn-secondary" id="btn-cancel" type="button">NEL</button>
         <button class="btn-primary" id="btn-save" type="button">GUARDÁ</button>
