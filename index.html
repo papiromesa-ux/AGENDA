@@ -6,11 +6,11 @@
   <meta name="theme-color" content="#000000" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <title>CodeAgenda</title>
-  <!-- CSP estricto: solo scripts con nonce, sin inline -->
   <meta http-equiv="Content-Security-Policy" content="
     default-src 'self';
     script-src 'self' 'nonce-codeagenda' https://cdn.jsdelivr.net;
-    style-src 'self' 'unsafe-inline';
+    style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
+    font-src 'self' https://fonts.gstatic.com;
     img-src 'self' data:;
     connect-src 'self';
     object-src 'none';
@@ -19,26 +19,48 @@
   ">
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" href="icon-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css" />
-  <!-- DOMPurify con SRI (integridad verificada) -->
   <script src="https://cdn.jsdelivr.net/npm/dompurify@3.0.6/dist/purify.min.js"
           integrity="sha384-8J2X3... (hash real)"
           crossorigin="anonymous"
           nonce="codeagenda"></script>
 </head>
 <body>
+
+  <!-- 10. PANTALLA DE CARGA CON HUMO -->
+  <div id="loader" class="loader">
+    <div class="smoke"></div>
+    <div class="loader-logo">
+      <span>&lt;</span><span class="dollar">$</span><span>&gt;</span>
+    </div>
+  </div>
+
   <header>
     <div class="logo">
       <span>&lt;</span><span class="dollar">$</span><span>&gt;</span>
     </div>
-    <button class="btn-add" id="btn-add-block" type="button">+ NUEVO PISTO</button>
+    <div class="header-actions">
+      <!-- 4. BOTÓN PICTURE-IN-PICTURE (PANTALLA FLOTANTE) -->
+      <button class="btn-pip" id="btn-pip" title="Modo Flotante">⧉</button>
+      <button class="btn-add" id="btn-add-block" type="button">+ NUEVO PISTO</button>
+    </div>
   </header>
 
   <main>
     <div class="blocks-list" id="blocks-list"></div>
   </main>
 
-  <!-- Modal con textos en caliche -->
+  <!-- 9. BOTÓN FLOTANTE DE ACCESIBILIDAD -->
+  <button id="btn-accessibility" class="fab-accessibility" title="Accesibilidad">♿</button>
+  <div id="accessibility-menu" class="accessibility-menu">
+    <button id="btn-text-up">A+</button>
+    <button id="btn-text-down">A-</button>
+    <button id="btn-contrast">🌗</button>
+  </div>
+
   <div class="modal-overlay" id="modal-overlay" role="dialog">
     <div class="modal">
       <h3 id="modal-title">NUEVO ROLLO</h3>
