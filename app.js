@@ -31,7 +31,7 @@ window.addEventListener('load', () => {
   setTimeout(() => {
     document.getElementById('loader').classList.add('hidden');
     playSound('success');
-  }, 2500); // 2.5 segundos
+  }, 2500); 
 });
 
 // ========== SEGURIDAD ==========
@@ -39,15 +39,18 @@ function sanitizeHTML(dirty) {
   return DOMPurify.sanitize(dirty, { ALLOWED_TAGS: ['b', 'i', 'em', 'strong', 'code', 'pre', 'br', 'p'], ALLOWED_ATTR: [] });
 }
 
+// ========== ALMACENAMIENTO PERMANENTE (localStorage) ==========
 const STORAGE_KEY = 'codeagenda_blocks';
 
 function loadBlocks() {
-  const raw = sessionStorage.getItem(STORAGE_KEY);
+  // CAMBIADO A localStorage PARA QUE GUARDE PARA SIEMPRE
+  const raw = localStorage.getItem(STORAGE_KEY);
   return raw ? JSON.parse(raw) : [];
 }
 
 function saveBlocks(blocks) {
-  sessionStorage.setItem(STORAGE_KEY, JSON.stringify(blocks));
+  // CAMBIADO A localStorage
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(blocks));
 }
 
 // ========== RENDERIZADO ==========
@@ -150,9 +153,10 @@ function downloadBlock(index) {
   
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+  alert(`¡Se descargó el archivo ${fullFileName}, *cabal*!`);
 }
 
-// ========== PANTALLA COMPLETA (Para móvil) ==========
+// ========== PANTALLA COMPLETA ==========
 document.getElementById('btn-fullscreen').addEventListener('click', () => {
   playSound('click');
   if (!document.fullscreenElement) {
