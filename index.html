@@ -1,77 +1,311 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="es" data-theme="phosphor" data-smoke="full">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#000000" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#050a08" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="description" content="CodeAgenda: agenda local de bloques de código. Sin nube, sin cuentas, sin tracking. Funciona offline." />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <title>CodeAgenda</title>
-  <meta http-equiv="Content-Security-Policy" content="
-    default-src 'self';
-    script-src 'self' 'nonce-codeagenda' https://cdn.jsdelivr.net;
-    style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
-    font-src 'self' https://fonts.gstatic.com;
-    img-src 'self' data:;
-    connect-src 'self';
-    object-src 'none';
-    base-uri 'self';
-    form-action 'self';
-  ">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="CodeAgenda" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none';">
+  <title>CodeAgenda — bloques de código, offline</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" href="icon-192.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap" rel="stylesheet">
+  <link rel="apple-touch-icon" href="icon-192.png" />
   <link rel="stylesheet" href="styles.css" />
-  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.0.6/dist/purify.min.js"
-          integrity="sha384-8J2X3... (hash real)"
-          crossorigin="anonymous"
-          nonce="codeagenda"></script>
+  <script src="lib/zip.js" defer></script>
+  <script src="app.js" defer></script>
 </head>
 <body>
 
-  <!-- SPLASH SCREEN CON TU IMAGEN Y HUMO -->
-  <div id="loader" class="loader">
-    <div class="smoke"></div>
-    <img src="icon-512.png" alt="Cargando..." class="loader-img">
+  <!-- ================= AMBIENTE / HUMO ================= -->
+  <div class="ambient" aria-hidden="true"><i></i><i></i><i></i></div>
+
+  <!-- ================= BOOT / SPLASH ================= -->
+  <div id="boot" class="boot" role="status" aria-label="Iniciando CodeAgenda">
+    <div class="boot-smoke" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="boot-box">
+      <div class="boot-logo" aria-hidden="true">
+        <span class="bl-dim">&lt;</span><span class="bl-accent">$</span><span class="bl-dim">&gt;</span>
+        <span class="bl-name">codeagenda</span>
+        <span class="bl-ver">v2.0</span>
+      </div>
+      <div class="boot-sub">// SECURE · LOCAL · OFFLINE</div>
+      <div id="boot-log" class="boot-log"></div>
+      <button id="boot-skip" class="boot-skip" type="button">saltar <span aria-hidden="true">▸</span></button>
+    </div>
   </div>
 
-  <header>
-    <div class="logo">
-      <span>&lt;</span><span class="dollar">$</span><span>&gt;</span>
+  <noscript>
+    <div class="noscript">Este taller necesita JavaScript para funcionar. Activalo y recargá.</div>
+  </noscript>
+
+  <!-- ================= HEADER ================= -->
+  <header class="top">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">&lt;<b>$</b>&gt;</span>
+      <span class="brand-name">codeagenda</span>
+      <span class="brand-ver">v2.0</span>
+      <span class="pill" id="conn-pill" title="Estado de conexión">local</span>
     </div>
-    <div class="header-actions">
-      <!-- BOTÓN PANTALLA COMPLETA (SVG en vez de emoji) -->
-      <button class="btn-icon-header" id="btn-fullscreen" title="Pantalla Completa">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"></path></svg>
+
+    <div class="top-actions">
+      <button class="tb" id="btn-console" type="button" title="Consola de comandos (Ctrl+K)" aria-label="Abrir consola de comandos">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l6-5-6-5M12 19h8"/></svg>
+        <span>consola</span>
       </button>
-      <button class="btn-add" id="btn-add-block" type="button">+ NUEVO PISTO</button>
+      <button class="tb" id="btn-fullscreen" type="button" title="Pantalla completa" aria-label="Pantalla completa">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+      </button>
+      <button class="tb" id="btn-menu" type="button" title="Menú" aria-label="Abrir menú">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <button class="btn primary" id="btn-new" type="button" aria-label="Nuevo bloque">
+        <span aria-hidden="true">+</span><span class="new-label">nuevo</span>
+      </button>
     </div>
   </header>
 
-  <main>
-    <div class="blocks-list" id="blocks-list"></div>
-  </main>
-
-  <!-- MODAL CORREGIDO CON CAMPO DE EXTENSIÓN -->
-  <div class="modal-overlay" id="modal-overlay" role="dialog">
-    <div class="modal">
-      <h3 id="modal-title">NUEVO ROLLO</h3>
-      
-      <div class="input-group">
-        <input type="text" id="input-title" placeholder="NOMBRE DEL ARCHIVO..." autocomplete="off" />
-        <input type="text" id="input-extension" placeholder=".rs" autocomplete="off" />
-      </div>
-      
-      <textarea id="input-code" placeholder="PEGÁ O ESCRIBÍ EL CÓDIGO AQUÍ, VOS..."></textarea>
-      
-      <div class="modal-actions">
-        <button class="btn-secondary" id="btn-cancel" type="button">NEL</button>
-        <button class="btn-primary" id="btn-save" type="button">GUARDÁ</button>
-      </div>
+  <!-- ================= TOOLBAR ================= -->
+  <div class="toolbar">
+    <div class="search-wrap">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="search" type="search" placeholder="buscar título, código o #tag…" autocomplete="off" spellcheck="false" aria-label="Buscar bloques" />
+      <kbd title="Atajo: barra">/</kbd>
     </div>
+    <div class="chips" id="chips" role="group" aria-label="Filtrar por lenguaje"></div>
+    <label class="sort">
+      <span class="sr-only">Ordenar</span>
+      <select id="sort" aria-label="Ordenar bloques">
+        <option value="recent">recientes</option>
+        <option value="oldest">antiguos</option>
+        <option value="name">nombre</option>
+        <option value="size">tamaño</option>
+      </select>
+    </label>
   </div>
 
-  <script src="app.js" nonce="codeagenda" defer></script>
+  <div class="stats" id="stats" aria-label="Estadísticas">
+    <div class="stat"><span class="k">bloques</span><b id="st-blocks">0</b></div>
+    <div class="stat"><span class="k">líneas</span><b id="st-lines">0</b></div>
+    <div class="stat"><span class="k">tamaño</span><b id="st-size">0 B</b></div>
+    <div class="stat"><span class="k">estado</span><b id="st-state" class="ok">local</b></div>
+  </div>
+
+  <!-- ================= MAIN ================= -->
+  <main id="main">
+    <div id="update-bar" class="update-bar" hidden>
+      <span>nueva versión lista para instalar.</span>
+      <button id="btn-update" class="btn tiny" type="button">actualizar</button>
+      <button id="btn-update-x" class="x" type="button" aria-label="Cerrar aviso">✕</button>
+    </div>
+
+    <section id="empty" class="empty" hidden>
+      <pre class="empty-art" aria-hidden="true">   ┌──────────────────────────┐
+   │   ~/blocks  está vacío   │
+   │   $ new                  │
+   └──────────────────────────┘</pre>
+      <p class="empty-title">todavía no hay nada acá.</p>
+      <p class="empty-sub">Creá tu primer bloque, importá un archivo o pegá código desde el portapapeles.</p>
+      <div class="empty-actions">
+        <button class="btn primary" id="btn-empty-new" type="button">+ crear bloque</button>
+        <button class="btn ghost" id="btn-empty-import" type="button">importar</button>
+        <button class="btn ghost" id="btn-empty-clear" type="button" hidden>limpiar filtros</button>
+      </div>
+      <p class="empty-hint">atajos: <kbd>n</kbd> nuevo · <kbd>/</kbd> buscar · <kbd>Ctrl</kbd>+<kbd>K</kbd> consola</p>
+    </section>
+
+    <section id="blocks" class="blocks" aria-label="Bloques de código"></section>
+    <button id="load-more" class="load-more" type="button" hidden>cargar más <span aria-hidden="true">↓</span></button>
+  </main>
+
+  <footer class="foot">
+    <span><b>codeagenda</b> · todo queda en este dispositivo</span>
+    <span class="foot-right">sin cuentas · sin nube · sin tracking</span>
+  </footer>
+
+  <!-- ================= TEMPLATE CARD ================= -->
+  <template id="tpl-card">
+    <article class="card" data-id="">
+      <div class="card-top">
+        <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+        <button class="card-path" type="button" data-action="open" title="Abrir bloque"><span class="dir">~/blocks/</span><span class="name"></span><span class="ext"></span></button>
+        <button class="pin" type="button" data-action="pin" title="Fijar arriba" aria-label="Fijar bloque" aria-pressed="false">★</button>
+      </div>
+      <div class="card-meta">
+        <span class="badge lang"></span>
+        <span class="tags"></span>
+        <time class="when"></time>
+      </div>
+      <div class="code-shell">
+        <div class="gutter" aria-hidden="true"></div>
+        <pre class="code" tabindex="0"></pre>
+      </div>
+      <div class="card-actions">
+        <button type="button" data-action="edit" title="Editar" aria-label="Editar bloque"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span>editar</span></button>
+        <button type="button" data-action="copy" title="Copiar código" aria-label="Copiar código"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg><span>copiar</span></button>
+        <button type="button" data-action="download" title="Descargar archivo" aria-label="Descargar archivo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 21h16"/></svg><span>bajar</span></button>
+        <button type="button" data-action="duplicate" title="Duplicar" aria-label="Duplicar bloque"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg><span>dup</span></button>
+        <button type="button" class="danger" data-action="delete" title="Borrar" aria-label="Borrar bloque"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-8 0 1 14h8l1-14"/></svg><span>rm</span></button>
+      </div>
+    </article>
+  </template>
+
+  <!-- ================= EDITOR ================= -->
+  <dialog id="dlg-editor" class="sheet dlg" aria-labelledby="editor-heading">
+    <form id="editor-form" class="sheet-inner" novalidate>
+      <header class="sheet-head">
+        <h2 id="editor-heading">nuevo bloque</h2>
+        <button class="x" type="button" data-close aria-label="Cerrar">✕</button>
+      </header>
+      <div class="sheet-body">
+        <div class="row">
+          <label class="field grow">
+            <span>nombre del archivo</span>
+            <input id="f-title" type="text" maxlength="120" placeholder="ej: script_deploy" autocomplete="off" spellcheck="false" required />
+          </label>
+          <label class="field ext">
+            <span>ext</span>
+            <input id="f-ext" type="text" maxlength="11" placeholder=".js" list="ext-list" autocomplete="off" spellcheck="false" />
+            <datalist id="ext-list">
+              <option value=".js"></option><option value=".ts"></option><option value=".py"></option>
+              <option value=".sh"></option><option value=".html"></option><option value=".css"></option>
+              <option value=".json"></option><option value=".rs"></option><option value=".go"></option>
+              <option value=".sql"></option><option value=".md"></option><option value=".txt"></option>
+            </datalist>
+          </label>
+        </div>
+        <label class="field">
+          <span>tags <em>(separados por coma)</em></span>
+          <input id="f-tags" type="text" maxlength="120" placeholder="deploy, nginx, prod" autocomplete="off" spellcheck="false" />
+        </label>
+        <label class="field code-field">
+          <span>código <em id="f-lang">auto</em></span>
+          <textarea id="f-code" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="// pegá o escribí el código acá…"></textarea>
+        </label>
+        <div class="editor-foot">
+          <span id="f-count">0 líneas · 0 B</span>
+          <span class="hint"><kbd>Ctrl</kbd>+<kbd>Enter</kbd> guardar · <kbd>Tab</kbd> indenta</span>
+        </div>
+      </div>
+      <footer class="sheet-foot">
+        <button class="btn ghost" type="button" data-close>cancelar</button>
+        <button class="btn primary" type="submit" id="f-save">guardar</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- ================= VIEWER ================= -->
+  <dialog id="dlg-viewer" class="sheet dlg viewer" aria-labelledby="v-title">
+    <div class="sheet-inner">
+      <header class="sheet-head">
+        <h2 id="v-title">bloque</h2>
+        <button class="x" type="button" data-close aria-label="Cerrar">✕</button>
+      </header>
+      <div class="v-meta" id="v-meta"></div>
+      <div class="v-code"><pre id="v-code" tabindex="0"></pre></div>
+      <footer class="sheet-foot">
+        <button class="btn ghost" type="button" id="v-copy">copiar</button>
+        <button class="btn ghost" type="button" id="v-download">descargar</button>
+        <button class="btn primary" type="button" id="v-edit">editar</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <!-- ================= CONFIRM ================= -->
+  <dialog id="dlg-confirm" class="sheet dlg confirm" aria-labelledby="c-title">
+    <div class="sheet-inner">
+      <header class="sheet-head">
+        <h2 id="c-title">confirmar</h2>
+        <button class="x" type="button" data-close aria-label="Cerrar">✕</button>
+      </header>
+      <div class="sheet-body">
+        <p id="c-body" class="confirm-body"></p>
+      </div>
+      <footer class="sheet-foot">
+        <button class="btn ghost" type="button" id="c-no">cancelar</button>
+        <button class="btn danger" type="button" id="c-yes">confirmar</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <!-- ================= PASSPHRASE ================= -->
+  <dialog id="dlg-pass" class="sheet dlg confirm" aria-labelledby="p-title">
+    <form id="pass-form" class="sheet-inner" novalidate>
+      <header class="sheet-head">
+        <h2 id="p-title">contraseña</h2>
+        <button class="x" type="button" data-close aria-label="Cerrar">✕</button>
+      </header>
+      <div class="sheet-body">
+        <p id="p-body" class="confirm-body"></p>
+        <label class="field">
+          <span>contraseña</span>
+          <input id="p-pass" type="password" autocomplete="new-password" spellcheck="false" />
+        </label>
+        <label class="field" id="p-confirm-wrap">
+          <span>repetir contraseña</span>
+          <input id="p-pass2" type="password" autocomplete="new-password" spellcheck="false" />
+        </label>
+        <p id="p-err" class="field-err" hidden></p>
+      </div>
+      <footer class="sheet-foot">
+        <button class="btn ghost" type="button" data-close>cancelar</button>
+        <button class="btn primary" type="submit">aceptar</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- ================= MENU ================= -->
+  <dialog id="dlg-menu" class="sheet dlg menu" aria-labelledby="menu-title">
+    <div class="sheet-inner">
+      <header class="sheet-head">
+        <h2 id="menu-title">menú</h2>
+        <button class="x" type="button" data-close aria-label="Cerrar">✕</button>
+      </header>
+      <div class="sheet-body menu-list">
+        <button type="button" data-cmd="new"><span>+ nuevo bloque</span><small>n</small></button>
+        <button type="button" data-cmd="import"><span>importar archivos</span><small>json · txt · código</small></button>
+        <button type="button" data-cmd="export"><span>exportar backup</span><small>json plano</small></button>
+        <button type="button" data-cmd="export-enc"><span>exportar cifrado</span><small>AES-256-GCM</small></button>
+        <button type="button" data-cmd="zip"><span>descargar todo (.zip)</span><small>sin compresión</small></button>
+        <hr />
+        <button type="button" data-cmd="theme"><span>tema</span><small id="menu-theme">phosphor</small></button>
+        <button type="button" data-cmd="smoke"><span>humo</span><small id="menu-smoke">full</small></button>
+        <button type="button" data-cmd="sound"><span>sonido</span><small id="menu-sound">on</small></button>
+        <button type="button" data-cmd="install"><span>instalar app</span><small>pwa</small></button>
+        <hr />
+        <button type="button" data-cmd="stats"><span>diagnóstico</span><small>local</small></button>
+        <button type="button" data-cmd="help"><span>ayuda / atajos</span><small>?</small></button>
+        <button type="button" class="danger" data-cmd="wipe"><span>borrar todo</span><small>irreversible</small></button>
+      </div>
+      <footer class="sheet-foot menu-foot">
+        <span class="mono-dim">codeagenda v2.0 · offline-first</span>
+      </footer>
+    </div>
+  </dialog>
+
+  <!-- ================= CONSOLE ================= -->
+  <dialog id="dlg-console" class="sheet dlg console" aria-labelledby="console-title">
+    <div class="sheet-inner">
+      <header class="sheet-head">
+        <h2 id="console-title">consola</h2>
+        <button class="x" type="button" data-close aria-label="Cerrar">✕</button>
+      </header>
+      <div id="console-out" class="console-out" aria-live="polite"></div>
+      <form id="console-form" class="console-form" autocomplete="off">
+        <label class="console-prompt" for="console-in">$</label>
+        <input id="console-in" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="help · new · find nginx · export · theme amber" aria-label="Comando" />
+        <button class="btn tiny" type="submit">run</button>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- ================= TOASTS ================= -->
+  <div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
+
+  <input type="file" id="file-import" accept=".json,.cagx,.txt,.md,.js,.ts,.py,.sh,.css,.html,.sql,.rs,.go,.yml,.yaml,.env,.conf,.log" multiple hidden />
 </body>
 </html>

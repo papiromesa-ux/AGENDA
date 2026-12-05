@@ -1,27 +1,45 @@
 {
-  "name": "CodeAgenda papiromesa-ux",
+  "id": "./",
+  "name": "CodeAgenda — bloques de código offline",
   "short_name": "CodeAgenda",
+  "description": "Agenda local de bloques de código. Sin cuentas, sin nube y sin tracking. Funciona offline.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#000000",
-  "theme_color": "#000000",
+  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#040806",
+  "theme_color": "#050a08",
+  "lang": "es",
+  "dir": "ltr",
+  "categories": ["developer", "productivity", "utilities"],
   "icons": [
     {
       "src": "icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
       "src": "icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Nuevo bloque",
+      "short_name": "Nuevo",
+      "description": "Crear un bloque de código",
+      "url": "./?action=new",
+      "icons": [
+        { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }
+      ]
     }
   ],
   "share_target": {
-    "action": "/share-target/",
+    "action": "./share-target",
     "method": "POST",
     "enctype": "multipart/form-data",
     "params": {
@@ -31,17 +49,34 @@
       "files": [
         {
           "name": "codefile",
-          "accept": ["text/plain", "text/html", "application/javascript"]
+          "accept": [
+            "text/plain",
+            "text/markdown",
+            "text/html",
+            "text/css",
+            "text/javascript",
+            "application/json",
+            "application/x-sh"
+          ]
         }
       ]
     }
   },
   "file_handlers": [
     {
-      "action": "/open-file/",
+      "action": "./",
       "accept": {
-        "text/plain": [".txt", ".js", ".html", ".css", ".json"]
+        "text/plain": [
+          ".txt", ".md", ".js", ".mjs", ".ts", ".json", ".css", ".html",
+          ".py", ".sh", ".sql", ".rs", ".go", ".yml", ".yaml", ".conf", ".env", ".log"
+        ],
+        "application/json": [".json"],
+        "text/html": [".html", ".htm"]
       }
     }
-  ]
+  ],
+  "launch_handler": {
+    "client_mode": "focus-existing"
+  },
+  "prefer_related_applications": false
 }
