@@ -49,11 +49,15 @@ jobs:
 
       - name: Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # El paquete `tools` ya no existe en el repositorio de Google y hace
+          # fallar el valor por defecto del action.
+          packages: 'platform-tools'
 
       - name: Install SDK packages
         run: |
-          sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
           yes | sdkmanager --licenses > /dev/null
+          sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
 
       - name: Install dependencies
         working-directory: native
