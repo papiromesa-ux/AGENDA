@@ -379,6 +379,17 @@ en **GitHub Actions** con `.github/workflows/android.yml`:
 
 También se puede disparar a mano desde la pestaña **Actions**.
 
+**Estado verificado (2026-12-06):** el workflow compiló el commit `f82c53a` en
+GitHub Actions. El APK resultante pesa **5.030.816 bytes**, su SHA-256 es
+`2d32503dce4545221d5d48e4750f0aa3a61717a39a8bba9f177b1a5dcf20f8ca` y quedó
+publicado en el [release v2.0.0](https://github.com/papiromesa-ux/AGENDA/releases/tag/v2.0.0)
+como `codeagenda-2.0.0-debug.apk`. Se verificó con `apksigner` (esquema v2,
+certificado *Android Debug*), se comparó el checksum del artefacto de CI con el
+del release y se decodificó el manifest compilado: paquete
+`com.papiromesa.codeagenda`, `versionCode 20000`, `versionName 2.0.0-debug`,
+`minSdk 24`, `targetSdk 36`, `allowBackup=false`,
+`usesCleartextTraffic=false` y **cero** permisos de INTERNET.
+
 ### 6.5 Firma y releases
 
 El build actual es debug. Para un release propio:
@@ -407,9 +418,11 @@ borra los datos locales).
 
 ### 6.6 Criterios de aceptación
 
-Implementado en el código y pendiente de probar en un dispositivo real:
+Implementado en el código, compilado en CI y pendiente de probar en un
+dispositivo real:
 
-- [x] Sin permiso de INTERNET y sin service worker dentro del APK.
+- [x] Build de CI exitoso, firma v2 válida y checksum publicado.
+- [x] Manifest compilado sin `INTERNET` y sin service worker dentro del APK.
 - [x] Guardar/compartir bloques, backups y ZIP con el share sheet nativo.
 - [x] Compartir texto/archivo desde otra app y abrirlo en CodeAgenda.
 - [x] Abrir `.txt`, `.md`, `.js`, `.json`, etc. desde el gestor de archivos.
@@ -426,7 +439,8 @@ Implementado en el código y pendiente de probar en un dispositivo real:
 ### 6.7 Futuro (opcional)
 
 - Almacenamiento nativo cifrado (SQLCipher o Keystore + AES) para el APK.
-- Firma de release automatizada con secrets y publicación en GitHub Releases.
+- Firma de release automatizada con secrets y publicación del APK firmado en
+  GitHub Releases (el release actual es debug y se publicó manualmente).
 - IndexedDB para levantar el límite de localStorage.
 - Exportación programada y verificación de integridad de backups.
 - Sincronización **opt-in** cifrada de extremo a extremo (si algún día se pide;

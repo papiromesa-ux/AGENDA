@@ -29,6 +29,17 @@ Sin cuentas, sin nube, sin telemetría y sin dependencias externas: todo vive en
 
 ## APK nativa
 
+**Descarga directa (build debug verificada):**
+[codeagenda-2.0.0-debug.apk](https://github.com/papiromesa-ux/AGENDA/releases/download/v2.0.0/codeagenda-2.0.0-debug.apk)
+· SHA-256 `2d32503dce4545221d5d48e4750f0aa3a61717a39a8bba9f177b1a5dcf20f8ca`
+· [release v2.0.0](https://github.com/papiromesa-ux/AGENDA/releases/tag/v2.0.0)
+
+El APK pesa ~4,8 MB, requiere Android 7.0 (API 24) o superior y está firmado con
+la clave **debug** de Android: sirve para instalar por sideload, no para Play
+Store. En Android 14+ los recordatorios exactos pueden pedir el permiso especial
+“Alarmas y recordatorios”; si no se concede, el sistema puede entregarlos con
+retraso.
+
 La carpeta [`native/`](native/) contiene el proyecto Android (Capacitor 8):
 
 - guardar/compartir bloques, backups y ZIP con el share sheet de Android;
