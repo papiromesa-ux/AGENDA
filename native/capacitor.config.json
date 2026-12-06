@@ -1,0 +1,31 @@
+{
+  "appId": "com.papiromesa.codeagenda",
+  "appName": "CodeAgenda",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false,
+    "backgroundColor": "#050a08"
+  },
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "SystemBars": {
+      "style": "DARK",
+      "insetsHandling": "css",
+      "initialViewportFitValueHint": "cover"
+    },
+    "StatusBar": {
+      "overlaysWebView": false,
+      "style": "DARK",
+      "backgroundColor": "#050a08"
+    },
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_codeagenda",
+      "iconColor": "#45ffa2"
+    }
+  }
+}

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">CodeAgenda</string>
+    <string name="title_activity_main">CodeAgenda</string>
+    <string name="package_name">com.papiromesa.codeagenda</string>
+    <string name="custom_url_scheme">com.papiromesa.codeagenda</string>
+</resources>

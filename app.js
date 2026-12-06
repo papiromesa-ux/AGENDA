@@ -201,7 +201,99 @@
     busy: false
   };
 
-  let settings = { theme: 'phosphor', smoke: 'full', sound: true };
+  let settings = { theme: 'phosphor', smoke: 'full', sound: true, haptics: true, lock: false };
+
+  /* ============================== NATIVO ================================ */
+
+  // Todo esto es opcional: en la web `isNative()` es false y la app sigue igual.
+  function isNative() {
+    try {
+      return !!(window.Capacitor &&
+        typeof window.Capacitor.isNativePlatform === 'function' &&
+        window.Capacitor.isNativePlatform());
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function nativePlugin(name) {
+    try {
+      const plugins = window.Capacitor && window.Capacitor.Plugins;
+      return plugins && plugins[name] ? plugins[name] : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function nativeCall(name, method, options) {
+    const plugin = nativePlugin(name);
+    if (!plugin || typeof plugin[method] !== 'function') {
+      throw new Error('nativo no disponible: ' + name + '.' + method);
+    }
+    return plugin[method](options || {});
+  }
+
+  function nativeListener(plugin, event, handler) {
+    if (!plugin || typeof plugin.addListener !== 'function') return null;
+    try {
+      const result = plugin.addListener(event, handler);
+      if (result && typeof result.catch === 'function') result.catch(() => {});
+      return result;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function haptic(kind) {
+    if (!isNative() || settings.haptics === false) return;
+    try {
+      const H = nativePlugin('Haptics');
+      if (!H) return;
+      if (kind === 'err') Promise.resolve(H.notification({ type: 'ERROR' })).catch(() => {});
+      else if (kind === 'ok') Promise.resolve(H.notification({ type: 'SUCCESS' })).catch(() => {});
+      else Promise.resolve(H.impact({ style: 'LIGHT' })).catch(() => {});
+    } catch (_) { /* noop */ }
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      try {
+        const fr = new FileReader();
+        fr.onload = () => {
+          const value = String(fr.result || '');
+          const comma = value.indexOf(',');
+          resolve(comma === -1 ? '' : value.slice(comma + 1));
+        };
+        fr.onerror = () => reject(fr.error || new Error('no se pudo leer el archivo'));
+        fr.readAsDataURL(blob);
+      } catch (err) {
+        reject(err);
+      }
+    });
+  }
+
+  function syncNativeChrome() {
+    if (!isNative()) return;
+
+    // Capacitor 8: SystemBars es el plugin recomendado para Android 16+.
+    const Bars = nativePlugin('SystemBars');
+    if (Bars && typeof Bars.setStyle === 'function') {
+      try {
+        Promise.resolve(Bars.setStyle({ bar: 'StatusBar', style: 'DARK' })).catch(() => {});
+        Promise.resolve(Bars.setStyle({ bar: 'NavigationBar', style: 'DARK' })).catch(() => {});
+      } catch (_) { /* noop */ }
+    }
+
+    // Compatibilidad con el plugin StatusBar en Android < 16.
+    const backgrounds = { phosphor: '#050a08', amber: '#0b0703', ice: '#03090c' };
+    const bg = backgrounds[settings.theme] || '#050a08';
+    const SB = nativePlugin('StatusBar');
+    if (!SB) return;
+    try {
+      if (typeof SB.setBackgroundColor === 'function') Promise.resolve(SB.setBackgroundColor({ color: bg })).catch(() => {});
+      if (typeof SB.setStyle === 'function') Promise.resolve(SB.setStyle({ style: 'DARK' })).catch(() => {});
+    } catch (_) { /* noop */ }
+  }
 
   /* ============================ LOCALSTORAGE ============================= */
 
@@ -300,16 +392,18 @@
 
   function loadSettings() {
     const raw = lsGet(SETTINGS_KEY);
-    if (!raw) return { theme: 'phosphor', smoke: 'full', sound: true };
+    if (!raw) return { theme: 'phosphor', smoke: 'full', sound: true, haptics: true, lock: false };
     try {
       const s = JSON.parse(raw);
       return {
         theme: THEMES.indexOf(s.theme) !== -1 ? s.theme : 'phosphor',
         smoke: SMOKES.indexOf(s.smoke) !== -1 ? s.smoke : 'full',
-        sound: s.sound !== false
+        sound: s.sound !== false,
+        haptics: s.haptics !== false,
+        lock: s.lock === true
       };
     } catch (_) {
-      return { theme: 'phosphor', smoke: 'full', sound: true };
+      return { theme: 'phosphor', smoke: 'full', sound: true, haptics: true, lock: false };
     }
   }
 
@@ -346,6 +440,7 @@
   }
 
   function beep(kind) {
+    if (kind === 'ok' || kind === 'err') haptic(kind);
     if (!settings.sound || !audioUnlocked || !audioCtx) return;
     const t = audioCtx.currentTime;
     const osc = audioCtx.createOscillator();
@@ -448,6 +543,12 @@
     if (ms) ms.textContent = settings.smoke;
     const msound = $('#menu-sound');
     if (msound) msound.textContent = settings.sound ? 'on' : 'off';
+    const mhaptics = $('#menu-haptics');
+    if (mhaptics) mhaptics.textContent = settings.haptics === false ? 'off' : 'on';
+    const mlock = $('#menu-lock');
+    if (mlock) mlock.textContent = settings.lock ? 'on' : 'off';
+
+    syncNativeChrome();
   }
 
   function setTheme(name) {
@@ -484,6 +585,14 @@
     applySettings();
     if (settings.sound) { unlockAudio(); beep('ok'); }
     toast('sonido: ' + (settings.sound ? 'on' : 'off'), settings.sound ? 'ok' : 'warn');
+  }
+
+  function toggleHaptics() {
+    settings.haptics = settings.haptics === false;
+    persistSettings();
+    applySettings();
+    if (settings.haptics) haptic('ok');
+    toast('vibración: ' + (settings.haptics ? 'on' : 'off'), settings.haptics ? 'ok' : 'warn');
   }
 
   /* ============================== RESALTADO ============================== */
@@ -652,8 +761,8 @@
     const pill = $('#conn-pill');
     if (pill) {
       const offline = !navigator.onLine;
-      pill.textContent = offline ? 'offline' : 'local';
-      pill.classList.toggle('offline', offline);
+      pill.textContent = isNative() ? 'apk' : (offline ? 'offline' : 'local');
+      pill.classList.toggle('offline', offline && !isNative());
     }
   }
 
@@ -865,6 +974,12 @@
 
   async function copyText(text) {
     if (!text) return false;
+    if (isNative()) {
+      try {
+        await nativeCall('Clipboard', 'write', { string: text });
+        return true;
+      } catch (_) { /* sigue el fallback web */ }
+    }
     try {
       if (navigator.clipboard && window.isSecureContext) {
         await navigator.clipboard.writeText(text);
@@ -906,12 +1021,91 @@
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   }
 
-  function downloadBlock(block) {
+  async function stageCacheFile(name, blob) {
+    const data = await blobToBase64(blob);
+    const written = await nativeCall('Filesystem', 'writeFile', {
+      path: name,
+      data: data,
+      directory: 'CACHE',
+      recursive: true
+    });
+    const uri = written && written.uri ? written.uri : null;
+    if (!uri) throw new Error('no se pudo escribir el archivo');
+    return uri;
+  }
+
+  async function saveBlob(name, blob) {
+    if (!isNative()) { downloadBlob(name, blob); return 'web'; }
+    try {
+      const uri = await stageCacheFile(name, blob);
+      await nativeCall('Share', 'share', {
+        title: name,
+        url: uri,
+        dialogTitle: 'Guardar o compartir ' + name
+      });
+      return 'native';
+    } catch (err) {
+      console.warn('[codeagenda] guardado nativo:', err);
+      downloadBlob(name, blob);
+      return 'web';
+    }
+  }
+
+  async function downloadBlock(block) {
     const name = fileNameFor(block);
     const type = MIME[normalizeExt(block.ext)] || 'text/plain;charset=utf-8';
-    downloadBlob(name, new Blob([block.code], { type: type }));
+    const mode = await saveBlob(name, new Blob([block.code], { type: type }));
     beep('ok');
-    toast('descargado: ' + name);
+    toast(mode === 'native' ? 'listo para guardar o compartir: ' + name : 'descargado: ' + name);
+  }
+
+  async function shareBlock(block) {
+    if (!block) return;
+    const name = fileNameFor(block);
+    const type = MIME[normalizeExt(block.ext)] || 'text/plain;charset=utf-8';
+    if (isNative()) {
+      try {
+        // Archivo real (mejor que pegar 400 KB de texto en el binder de Android).
+        const uri = await stageCacheFile(name, new Blob([block.code], { type: type }));
+        await nativeCall('Share', 'share', {
+          title: name,
+          url: uri,
+          dialogTitle: 'Compartir ' + name
+        });
+        beep('ok');
+        return;
+      } catch (_) { /* fallback a texto */ }
+      try {
+        await nativeCall('Share', 'share', {
+          title: name,
+          text: block.code.slice(0, 120000),
+          dialogTitle: 'Compartir ' + name
+        });
+        beep('ok');
+        return;
+      } catch (_) { /* fallback web */ }
+    }
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: name, text: block.code });
+        beep('ok');
+        return;
+      } catch (_) { /* el usuario canceló o no está disponible */ }
+    }
+    await copyBlock(block);
+  }
+
+  async function shareApp() {
+    const text = 'CodeAgenda: agenda local de bloques de código. Offline, sin nube y sin cuentas.';
+    try {
+      await nativeCall('Share', 'share', { title: 'CodeAgenda', text: text, dialogTitle: 'Compartir CodeAgenda' });
+    } catch (_) {
+      if (navigator.share) {
+        try { await navigator.share({ title: 'CodeAgenda', text: text }); return; } catch (_) { /* noop */ }
+      }
+      const ok = await copyText(text);
+      toast(ok ? 'texto copiado.' : 'no se pudo compartir.', ok ? 'ok' : 'err');
+    }
   }
 
   /* ================================ VISOR =============================== */
@@ -1128,7 +1322,7 @@
   function exportJSON() {
     if (!state.blocks.length) { toast('no hay nada para exportar.', 'warn'); return; }
     const blob = new Blob([JSON.stringify(buildBackup(), null, 2)], { type: 'application/json;charset=utf-8' });
-    downloadBlob('codeagenda-backup-' + stampForFile() + '.json', blob);
+    saveBlob('codeagenda-backup-' + stampForFile() + '.json', blob);
     beep('ok');
     toast('backup exportado (' + state.blocks.length + ' bloques).');
   }
@@ -1170,7 +1364,7 @@
       };
 
       const blob = new Blob([JSON.stringify(envelope)], { type: 'application/json;charset=utf-8' });
-      downloadBlob('codeagenda-cifrado-' + stampForFile() + '.cagx', blob);
+      saveBlob('codeagenda-cifrado-' + stampForFile() + '.cagx', blob);
       beep('ok');
       toast('backup cifrado listo. Guardá la contraseña: no hay recuperación.', 'ok', 7000);
     } catch (err) {
@@ -1354,7 +1548,7 @@
         date: new Date(b.updatedAt || Date.now())
       }));
       const bytes = window.CodeAgendaZip.buildZip(entries);
-      downloadBlob('codeagenda-' + stampForFile() + '.zip', new Blob([bytes], { type: 'application/zip' }));
+      saveBlob('codeagenda-' + stampForFile() + '.zip', new Blob([bytes], { type: 'application/zip' }));
       beep('ok');
       toast('ZIP listo: ' + entries.length + ' archivo(s).');
     } catch (err) {
@@ -1410,7 +1604,7 @@
     });
   }
 
-  [dlgEditor, dlgViewer, dlgConfirm, dlgPass, $('#dlg-menu'), $('#dlg-console')].forEach(bindDialogBasics);
+  [dlgEditor, dlgViewer, dlgConfirm, dlgPass, $('#dlg-menu'), $('#dlg-console'), $('#dlg-remind')].forEach(bindDialogBasics);
 
   /* ============================== CONSOLA =============================== */
 
@@ -1443,6 +1637,9 @@
       '  theme [phosphor|amber|ice]',
       '  smoke [full|low|off]',
       '  sound [on|off]',
+      '  haptics [on|off]    vibración (APK)',
+      '  lock                bloqueo biométrico (APK)',
+      '  share               compartir la app',
       '  stats               diagnóstico local',
       '  wipe                borrar todo',
       '  install             instalar como app',
@@ -1481,9 +1678,12 @@
       'almacenamiento: ' + fmtBytes(state.storeBytes || chars),
       'conexión:       ' + (navigator.onLine ? 'online' : 'offline'),
       'service worker: ' + sw,
+      'plataforma:     ' + (isNative() ? 'APK nativa' : 'web'),
       'cifrado:        ' + (cryptoAvailable() ? 'disponible (WebCrypto)' : 'no disponible'),
       'tema/humo:      ' + settings.theme + ' / ' + settings.smoke,
-      'sonido:         ' + (settings.sound ? 'on' : 'off')
+      'sonido:         ' + (settings.sound ? 'on' : 'off'),
+      'vibración:      ' + (settings.haptics === false ? 'off' : 'on'),
+      'bloqueo:        ' + (settings.lock ? 'on' : 'off')
     ].join('\n');
   }
 
@@ -1576,6 +1776,27 @@
         else if (!arg) toggleSound();
         else { printOut('uso: sound on|off', 'warn'); return; }
         printOut('sonido: ' + (settings.sound ? 'on' : 'off'), 'ok');
+        return;
+
+      case 'haptics':
+      case 'vibrar':
+        if (arg === 'on') { settings.haptics = true; persistSettings(); applySettings(); haptic('ok'); }
+        else if (arg === 'off') { settings.haptics = false; persistSettings(); applySettings(); }
+        else if (!arg) toggleHaptics();
+        else { printOut('uso: haptics on|off', 'warn'); return; }
+        printOut('vibración: ' + (settings.haptics === false ? 'off' : 'on'), 'ok');
+        return;
+
+      case 'lock':
+      case 'bloqueo':
+        await toggleLock();
+        printOut('bloqueo: ' + (settings.lock ? 'on' : 'off'), 'ok');
+        return;
+
+      case 'share':
+      case 'compartir':
+        dlgConsole.close();
+        await shareApp();
         return;
 
       case 'stats':
@@ -1680,6 +1901,16 @@
       case 'sound':
         toggleSound();
         break;
+      case 'haptics':
+        toggleHaptics();
+        break;
+      case 'lock':
+        await toggleLock();
+        break;
+      case 'share-app':
+        dlgMenu.close();
+        await shareApp();
+        break;
       case 'install':
         dlgMenu.close();
         await promptInstall();
@@ -1713,6 +1944,10 @@
   });
 
   async function promptInstall() {
+    if (isNative()) {
+      toast('ya estás usando la app nativa: no hace falta instalar nada.');
+      return;
+    }
     if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) {
       toast('ya estás usando CodeAgenda como app instalada.');
       return;
@@ -1755,6 +1990,7 @@
   }
 
   async function initSW() {
+    if (isNative()) return; // el APK trae los assets adentro: no hay SW
     if (!('serviceWorker' in navigator) || !navigator.serviceWorker ||
         typeof navigator.serviceWorker.register !== 'function' ||
         !/^https?:$/.test(location.protocol)) return;
@@ -1783,6 +2019,7 @@
   /* =========================== SHARE / FILES =========================== */
 
   async function consumeShared() {
+    if (isNative()) return;
     if (!('caches' in window)) return;
     try {
       const cache = await caches.open(SHARED_CACHE);
@@ -1807,6 +2044,7 @@
   }
 
   function initLaunchQueue() {
+    if (isNative()) return;
     try {
       if (!('launchQueue' in window)) return;
       if (typeof LaunchParams === 'undefined' || !('files' in LaunchParams.prototype)) return;
@@ -1815,6 +2053,227 @@
         await importFiles(params.files);
       });
     } catch (_) { /* noop */ }
+  }
+
+  /* ============================ APK / NATIVO ============================ */
+
+  let lockBusy = false;
+  let lastHiddenAt = 0;
+  let remindId = null;
+  const dlgRemind = $('#dlg-remind');
+
+  function lockVisible() {
+    const el = $('#lock');
+    return !!(el && !el.hidden);
+  }
+
+  async function biometricReady() {
+    try {
+      const res = await nativeCall('CodeAgendaNative', 'biometricAvailable');
+      return !!(res && res.available);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function requestUnlock() {
+    try {
+      await nativeCall('CodeAgendaNative', 'authenticate', {
+        title: 'CodeAgenda',
+        subtitle: 'Desbloqueá para ver tus bloques',
+        cancel: 'Cancelar'
+      });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function lockNow() {
+    if (!isNative() || !settings.lock || lockBusy) return;
+    const el = $('#lock');
+    if (!el) return;
+
+    const ready = await biometricReady();
+    if (!ready) {
+      settings.lock = false;
+      persistSettings();
+      applySettings();
+      toast('bloqueo desactivado: no hay huella/rostro disponible.', 'warn', 8000);
+      return;
+    }
+
+    lockBusy = true;
+    el.hidden = false;
+    const msg = $('#lock-msg');
+    if (msg) msg.textContent = 'Confirmá tu identidad para ver tus bloques.';
+
+    try {
+      const ok = await requestUnlock();
+      if (ok) {
+        el.hidden = true;
+        beep('ok');
+      } else if (msg) {
+        msg.textContent = 'No se pudo verificar. Probá de nuevo.';
+      }
+    } finally {
+      lockBusy = false;
+    }
+  }
+
+  async function toggleLock() {
+    if (!isNative()) {
+      toast('el bloqueo biométrico solo funciona en el APK.', 'warn', 6000);
+      return;
+    }
+    if (!(await biometricReady())) {
+      toast('Este dispositivo no tiene huella/rostro configurado. Configuralo en Ajustes de Android.', 'warn', 9000);
+      return;
+    }
+
+    const ok = await requestUnlock();
+    if (!ok) return;
+
+    settings.lock = !settings.lock;
+    persistSettings();
+    applySettings();
+    haptic('ok');
+    toast('bloqueo biométrico: ' + (settings.lock ? 'on' : 'off'));
+  }
+
+  async function ensureNotificationPermission() {
+    const LN = nativePlugin('LocalNotifications');
+    if (!LN) return false;
+    try {
+      if (typeof LN.checkPermissions === 'function') {
+        const current = await LN.checkPermissions();
+        if (current && current.display === 'granted') return true;
+      }
+      if (typeof LN.requestPermissions === 'function') {
+        const asked = await LN.requestPermissions();
+        return !!(asked && asked.display === 'granted');
+      }
+    } catch (_) { /* noop */ }
+    return false;
+  }
+
+  async function scheduleReminder(block, minutes) {
+    if (!isNative() || !block) return;
+    if (!(await ensureNotificationPermission())) {
+      toast('Permití las notificaciones para usar recordatorios.', 'warn', 8000);
+      return;
+    }
+
+    const when = new Date(Date.now() + Math.max(1, minutes) * 60000);
+    try {
+      await nativeCall('LocalNotifications', 'schedule', {
+        notifications: [{
+          id: Math.floor(Math.random() * 2147483000) + 1,
+          title: 'CodeAgenda · recordatorio',
+          body: 'Abrí para revisar: ' + fileNameFor(block),
+          schedule: { at: when, allowWhileIdle: true },
+          smallIcon: 'ic_stat_codeagenda',
+          iconColor: '#45ffa2',
+          extra: { blockId: block.id }
+        }]
+      });
+      haptic('ok');
+      toast('recordatorio para ' + fileNameFor(block) + ' en ' + minutes + ' min.');
+    } catch (err) {
+      console.warn('[codeagenda] notificación:', err);
+      toast('no se pudo programar el recordatorio.', 'err');
+    }
+  }
+
+  function initNativeReminders() {
+    const LN = nativePlugin('LocalNotifications');
+    if (!LN) return;
+    nativeListener(LN, 'localNotificationActionPerformed', (event) => {
+      const extra = event && event.notification && event.notification.extra;
+      const id = extra && extra.blockId;
+      if (!id) return;
+      const block = findBlock(String(id));
+      if (block) {
+        finishBoot();
+        openViewer(block);
+      }
+    });
+  }
+
+  async function consumeNativeShared() {
+    if (!isNative()) return;
+    try {
+      const res = await nativeCall('CodeAgendaNative', 'consumeShared');
+      const items = (res && res.items) || [];
+      let added = 0;
+      let skipped = 0;
+
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (!item) { skipped++; continue; }
+        const text = item.text == null ? '' : String(item.text);
+        if (!text.trim()) { skipped++; continue; }
+        const name = item.name || (item.type === 'text' ? 'compartido.txt' : 'archivo.txt');
+        if (addImportedBlock(name, text)) added++;
+        else skipped++;
+      }
+
+      if (added) {
+        persist();
+        render();
+        beep('ok');
+        toast('compartido con CodeAgenda: ' + added + ' bloque(s)' + (skipped ? ' · ' + skipped + ' omitido(s)' : ''));
+      } else if (skipped && state.blocks.length < MAX_BLOCKS) {
+        toast('no se pudo importar lo compartido (¿archivo binario o vacío?).', 'warn', 7000);
+      }
+    } catch (err) {
+      console.warn('[codeagenda] compartido nativo:', err);
+    }
+  }
+
+  function initNative() {
+    if (!isNative()) return;
+    document.body.classList.add('native');
+
+    // Elementos exclusivos del APK.
+    $$('.native-only').forEach((el) => { el.hidden = false; });
+    const installItem = $('#menu-install');
+    if (installItem) installItem.hidden = true;
+    const pill = $('#conn-pill');
+    if (pill) pill.textContent = 'apk';
+
+    syncNativeChrome();
+
+    const App = nativePlugin('App');
+    if (App) {
+      nativeListener(App, 'backButton', () => {
+        const open = Array.from(document.querySelectorAll('dialog[open]')).pop();
+        if (open) { open.close(); return; }
+        if (lockVisible()) {
+          if (typeof App.exitApp === 'function') App.exitApp();
+          return;
+        }
+        if (typeof App.minimizeApp === 'function') App.minimizeApp();
+        else if (typeof App.exitApp === 'function') App.exitApp();
+      });
+
+      nativeListener(App, 'appStateChange', (info) => {
+        const active = !!(info && info.isActive);
+        if (!active) {
+          lastHiddenAt = Date.now();
+          try { if (state.blocks.length) persist(true); } catch (_) { /* noop */ }
+          return;
+        }
+        if (settings.lock && lastHiddenAt && Date.now() - lastHiddenAt > 30000) lockNow();
+      });
+    }
+
+    const Native = nativePlugin('CodeAgendaNative');
+    nativeListener(Native, 'shared', () => { consumeNativeShared(); });
+
+    initNativeReminders();
+    consumeNativeShared();
+    lockNow();
   }
 
   /* ============================== DIAGNÓSTICO =========================== */
@@ -2014,6 +2473,36 @@
       const block = findBlock(state.viewerId);
       if (block) downloadBlock(block);
     });
+    const vShare = $('#v-share');
+    if (vShare) vShare.addEventListener('click', () => {
+      const block = findBlock(state.viewerId);
+      if (block) shareBlock(block);
+    });
+    const vRemind = $('#v-remind');
+    if (vRemind) vRemind.addEventListener('click', () => {
+      const block = findBlock(state.viewerId);
+      if (!block || !dlgRemind) return;
+      remindId = block.id;
+      const body = $('#r-body');
+      if (body) body.textContent = 'Programar un aviso para “' + fileNameFor(block) + '”.';
+      showSheet(dlgRemind);
+    });
+    const rGo = $('#r-go');
+    if (rGo) rGo.addEventListener('click', () => {
+      const block = findBlock(remindId);
+      const minutes = Number($('#r-min') ? $('#r-min').value : 15) || 15;
+      if (dlgRemind) dlgRemind.close();
+      if (block) scheduleReminder(block, minutes);
+    });
+    const lockRetry = $('#lock-retry');
+    if (lockRetry) lockRetry.addEventListener('click', () => { lockNow(); });
+    const lockExit = $('#lock-exit');
+    if (lockExit) lockExit.addEventListener('click', () => {
+      const App = nativePlugin('App');
+      try {
+        if (App && typeof App.exitApp === 'function') App.exitApp();
+      } catch (_) { /* noop */ }
+    });
     $('#v-edit').addEventListener('click', () => {
       const block = findBlock(state.viewerId);
       if (!block) return;
@@ -2158,6 +2647,7 @@
       runBoot();
       initSW();
       initLaunchQueue();
+      initNative();
       initDiagnostics();
 
       if (state.loadWarning) toast(state.loadWarning, 'err', 10000);

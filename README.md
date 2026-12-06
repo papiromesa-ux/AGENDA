@@ -4,8 +4,8 @@ Agenda local de bloques de código con estética terminal + humo espeso.
 Sin cuentas, sin nube, sin telemetría y sin dependencias externas: todo vive en el
 `localStorage` del dispositivo y la app funciona offline.
 
-> Versión web 2.0. El plan para empaquetarla como APK nativa está en
-> [`AUDITORIA.md`](AUDITORIA.md).
+> Versión web 2.0 + **APK nativa** con Capacitor. Instrucciones de build,
+> firma y criterios de aceptación en [`AUDITORIA.md`](AUDITORIA.md).
 
 ## Funciones
 
@@ -26,6 +26,31 @@ Sin cuentas, sin nube, sin telemetría y sin dependencias externas: todo vive en
 - Instalación como PWA, aviso de actualización y caché offline versionada.
 - Accesibilidad: `<dialog>` nativo, foco visible, `aria-*`, atajos y
   `prefers-reduced-motion`.
+
+## APK nativa
+
+La carpeta [`native/`](native/) contiene el proyecto Android (Capacitor 8):
+
+- guardar/compartir bloques, backups y ZIP con el share sheet de Android;
+- recibir texto/archivos por **compartir** y abrir archivos de código;
+- bloqueo biométrico opcional (huella/rostro) y botón atrás integrado;
+- recordatorios locales y vibración;
+- barras del sistema sincronizadas con el tema;
+- **sin permiso de INTERNET**, sin service worker y sin telemetría.
+
+Build local (JDK 21 + Node 22 + Android SDK 36):
+
+```bash
+cd native
+npm ci
+npm run android:sync
+cd android && ./gradlew assembleDebug
+```
+
+El workflow [`.github/workflows/android.yml`](.github/workflows/android.yml)
+compila el APK debug en GitHub Actions y lo publica como artifact
+`codeagenda-debug-apk` (con `sha256`). La firma de release y el aviso sobre
+cambiar de clave están en [`AUDITORIA.md`](AUDITORIA.md), sección 6.
 
 ## Desarrollo local
 
@@ -50,7 +75,9 @@ lib/zip.js            generador ZIP sin dependencias (store + CRC32)
 manifest.json         PWA, share target y file handlers
 sw.js                 service worker (precache, SWR, share target)
 security-headers.json cabeceras recomendadas si migrás a un servidor real
-AUDITORIA.md          auditoría de seguridad, pruebas y roadmap del APK
+native/               proyecto Capacitor + Android para el APK
+.github/workflows/    build del APK debug en GitHub Actions
+AUDITORIA.md          auditoría de seguridad, pruebas y build del APK
 ```
 
 ## Seguridad en una frase

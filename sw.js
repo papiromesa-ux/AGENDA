@@ -5,7 +5,7 @@
    - Share Target real (guarda el payload y la app lo consume).
    - Actualización controlada por la app (SKIP_WAITING). */
 
-const VERSION = 'codeagenda-v2.0.0';
+const VERSION = 'codeagenda-v2.0.1';
 const CORE_CACHE = VERSION;
 const SHARED_CACHE = 'codeagenda-shared';
 

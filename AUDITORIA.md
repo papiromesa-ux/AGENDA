@@ -255,6 +255,10 @@ eso la verificación funcional se hizo con un DOM harness que ejecuta el
 una pasada manual en Android/Chrome y Safari/iOS**, sobre todo para:
 descargas, `<dialog>`, teclado virtual, share target y modo standalone.
 
+El APK tampoco se compiló en este entorno (arm64/proot sin SDK de Android): el
+build real lo hace GitHub Actions. El código Java del plugin y el manifest se
+validaron por inspección y parseo XML, no con `javac`/`aapt2` locales.
+
 ---
 
 ## 5. Riesgos residuales
@@ -267,10 +271,13 @@ descargas, `<dialog>`, teclado virtual, share target y modo standalone.
    podría leer el storage. La CSP y la ausencia de dependencias reducen mucho la
    superficie, pero GitHub Pages comparte origen por cuenta. Para máxima
    separación, usar un dominio propio o el APK.
-3. **Sin protección ante un dispositivo comprometido.** No hay autenticación
-   local; el modelo es “dispositivo de confianza”.
-4. **Share target depende del navegador.** Chrome/Android lo soporta; iOS y
-   algunos navegadores no. La app sigue funcionando con importación manual.
+3. **Sin cifrado en reposo ni autenticación obligatoria.** El APK ofrece bloqueo
+   biométrico **opcional**, pero no cifra el `localStorage`; un dispositivo
+   comprometido o con root puede leer los datos. El modelo sigue siendo
+   “dispositivo de confianza”.
+4. **Share target web depende del navegador.** Chrome/Android lo soporta; iOS y
+   algunos navegadores no. En el APK se reemplaza por intents nativos de Android
+   (`ACTION_SEND`/`ACTION_VIEW`), por lo que no depende del navegador.
 5. **Cuota de localStorage.** Aunque se avisa, no hay compresión ni IndexedDB.
    Si la agenda crece mucho, el siguiente paso es IndexedDB.
 6. **Cabeceras HTTP.** En GitHub Pages no se aplican; `security-headers.json` es
@@ -282,119 +289,144 @@ descargas, `<dialog>`, teclado virtual, share target y modo standalone.
 
 ---
 
-## 6. Roadmap del APK
+## 6. APK nativa (implementada)
 
-El objetivo es un APK **nativo instalable**, no una PWA ni un acceso directo.
-Recomendación: **Capacitor** (WebView empaquetado con los assets dentro del APK).
-Ventajas: reutiliza el 100 % de la app, funciona sin red, permite plugins nativos
-para guardar archivos/compartir y no depende de GitHub Pages.
+El objetivo era un APK **nativo instalable**, no una PWA ni un acceso directo.
+La app se empaqueta con **Capacitor 8.6.3**: el WebView carga los assets desde
+dentro del APK (`https://localhost` interceptado por el bridge), sin red y sin
+GitHub Pages.
 
-### Fase 0 — Decisiones
+### 6.1 Arquitectura
 
-- `appId`: `com.papiromesa.codeagenda`
-- `appName`: `CodeAgenda`
-- `versionName`: `2.0.0`; `versionCode`: `20000`
-- `minSdk`: 23+; `targetSdk`: el exigido por Play en el momento del release.
-- Permisos deseados: **ninguno** para el MVP (sin INTERNET, sin storage, sin
-  cámara/micrófono/ubicación).
-- Distribución: APK directo y, si se quiere, Play Store/F-Droid.
-
-### Fase 1 — Empaquetado base (1–2 días)
-
-```bash
-mkdir codeagenda-app && cd codeagenda-app
-npm init -y
-npm i @capacitor/core @capacitor/android
-npm i -D @capacitor/cli
-npx cap init CodeAgenda com.papiromesa.codeagenda --web-dir=www
-
-mkdir -p www/lib
-cp ../AGENDA/index.html ../AGENDA/styles.css ../AGENDA/app.js \
-   ../AGENDA/manifest.json ../AGENDA/icon-192.png ../AGENDA/icon-512.png www/
-cp ../AGENDA/lib/zip.js www/lib/
-npx cap add android
-npx cap sync
+```text
+native/
+  package.json                 Capacitor 8 + plugins (lockfile incluido)
+  capacitor.config.json        appId, WebView, barras, notificaciones
+  scripts/sync-web.mjs         copia los assets web canónicos a native/www/
+  scripts/make-icons.py        genera iconos adaptativos y splash (sin deps)
+  android/                     proyecto Gradle generado por `cap add android`
 ```
 
-Ajustes:
+- `appId`: `com.papiromesa.codeagenda`
+- `minSdk 24`, `compileSdk 36`, `targetSdk 36`
+- `versionName 2.0.0`, `versionCode 20000`
+- El APK es un build **debug** firmado con la clave de depuración de Android:
+  sirve para sideload inmediato, no para Play Store.
 
-- `capacitor.config.json`: `android.allowMixedContent: false`,
-  `server.androidScheme: "https"`.
-- **No** copiar `sw.js` al APK, o saltar `initSW()` cuando
-  `window.Capacitor?.isNativePlatform()` sea verdadero.
-- Verificar que WebCrypto funcione en `https://localhost` (debería).
-- Probar que el WebView no necesite permiso `INTERNET`; si Capacitor lo agrega
-  por defecto, evaluar quitarlo y verificar que los assets locales sigan
-  cargando.
+`sync-web.mjs` copia `index.html`, `styles.css`, `app.js`, `manifest.json`,
+`lib/zip.js` y los iconos. **No** copia `sw.js`: el APK no usa service worker.
 
-### Fase 2 — Archivos y backups (2–4 días)
+### 6.2 Funciones exclusivamente nativas
 
-En WebView, `a.download` y los blobs no son confiables. Hay que abstraer las
-salidas:
+| Función | Implementación |
+| --- | --- |
+| Guardar/compartir archivos | `Filesystem.writeFile` en `CACHE` + `Share` con `FileProvider` |
+| Compartir un bloque como archivo | se escribe el archivo real y se abre el share sheet |
+| Portapapeles | `Clipboard.write` (fallback web si falla) |
+| Vibración | `Haptics` en acciones `ok`/`err`, desactivable |
+| Barra de estado | `SystemBars` (Android 16+) + `StatusBar` (compatibilidad) |
+| Botón atrás | cierra diálogos; en la pantalla bloqueada sale; si no, minimiza |
+| Bloqueo de la app | `BiometricPrompt` (huella/rostro) vía plugin Java propio |
+| Recordatorios | `LocalNotifications` con permiso en Android 13+ |
+| Recibir contenido compartido | `ACTION_SEND` / `ACTION_SEND_MULTIPLE` |
+| Abrir archivos | `ACTION_VIEW` para `content://` de texto/código |
+| Integración con el tema | las barras se sincronizan al cambiar `phosphor/amber/ice` |
 
-- `saveFile(name, blob)`:
-  - web: `<a download>` (lo actual);
-  - APK: `@capacitor/filesystem` escribe en `Cache`/`Documents` y
-    `@capacitor/share` abre el share sheet.
-- `pickFiles()`:
-  - web: `<input type="file">` (lo actual);
-  - APK: `<input type="file">` del WebView o un plugin de file picker.
-- ZIP y backups usan la misma abstracción.
-- Import/export cifrado se mantiene igual (WebCrypto).
-- Para “Guardar en Descargas” sin permisos, usar Storage Access Framework
-  (plugin/SDK 29+) en lugar de pedir almacenamiento.
+El plugin propio `CodeAgendaNativePlugin.java` hace dos cosas y nada más:
 
-### Fase 3 — Integración con Android (2–3 días)
+1. Encola texto/archivos recibidos por intents (máximo 2 MB por archivo, solo
+   tipos de texto) y los expone a JS con `consumeShared()`.
+2. Ejecuta `BiometricPrompt` con `BIOMETRIC_WEAK` y devuelve éxito/error.
 
-- Icono adaptativo (foreground/background) y splash con `@capacitor/assets`.
-- Barra de estado acorde al tema (`@capacitor/status-bar`).
-- Botón atrás: cerrar diálogos primero, luego salir (Capacitor ya maneja el
-  historial del WebView; hay que enganchar `backButton`).
-- **Compartir hacia CodeAgenda**: filtro `ACTION_SEND` + plugin que lea el texto/
-  archivo y lo inyecte en la app.
-- **Abrir archivos**: filtro `ACTION_VIEW` para `.txt`, `.md`, `.js`, `.json`,
-  etc. y lectura vía `content://`.
-- Esto reemplaza el Share Target/file handler web dentro del APK.
+No usa red, no pide permiso de almacenamiento y no escribe fuera de la caché
+privada de la app.
 
-### Fase 4 — Seguridad y release (1–2 días)
+### 6.3 Endurecimiento del manifest
 
-- `android:usesCleartextTraffic="false"`.
-- Desactivar depuración WebView en release.
-- Revisar `android:exported` (solo launcher y filtros intencionales).
-- Firma:
-  ```bash
-  keytool -genkeypair -v -keystore codeagenda-release.jks \
-    -alias codeagenda -keyalg RSA -keysize 4096 -validity 10000
-  ./gradlew assembleRelease
-  apksigner verify --print-certs app-release.apk
-  aapt dump badging app-release.apk
-  ```
-- Guardar el keystore y las contraseñas fuera del repo (GitHub Secrets).
-- CI recomendado (GitHub Actions, más práctico que Termux):
-  - `actions/setup-node`, `actions/setup-java@v4` (JDK 17),
-    `android-actions/setup-android`;
-  - `npm ci`, `npx cap sync android`, `./gradlew assembleRelease`;
-  - subir el `.apk` como artifact.
-- Termux es posible (JDK 17 + Gradle + cmdline-tools), pero el SDK de Android
-  pesa varios GB y el build es más frágil; para el APK conviene CI o una PC.
+- **Sin** `android.permission.INTERNET`: los assets son locales.
+- `allowBackup="false"`, `fullBackupContent="false"` y reglas de extracción que
+  excluyen todo (el backup se hace con la exportación de la app).
+- `usesCleartextTraffic="false"`.
+- `exported="true"` solo en la actividad del launcher y en los filtros de
+  compartir/abrir; el `FileProvider` es `exported="false"` con permisos por URI.
+- Permisos: `USE_BIOMETRIC`, `VIBRATE`, `POST_NOTIFICATIONS`. Las notificaciones
+  aportan además `RECEIVE_BOOT_COMPLETED`, `WAKE_LOCK` y
+  `SCHEDULE_EXACT_ALARM` desde el manifest del plugin.
+- `webContentsDebuggingEnabled: false` en la configuración de Capacitor.
+- La CSP web se mantiene; Capacitor inyecta el bridge con
+  `evaluateJavascript`, no con scripts inline.
 
-### Fase 5 — Criterios de aceptación del APK
+### 6.4 Cómo construir el APK
 
-- [ ] Instala y abre sin red (modo avión).
-- [ ] Crear/editar/borrar y **matar el proceso**: los datos siguen.
-- [ ] Exportar JSON, importarlo en otro dispositivo y verificar bloques.
-- [ ] Exportar `.cagx`, descifrarlo con la misma contraseña y con una incorrecta
-      (debe fallar).
-- [ ] Descargar un bloque y el ZIP; abrirlos desde el gestor de archivos.
-- [ ] Compartir texto/archivo desde otra app y verlo en CodeAgenda.
-- [ ] Abrir un `.js`/`.txt` desde el gestor y que se importe.
-- [ ] Rotación, teclado, fuente grande, modo oscuro y `prefers-reduced-motion`.
-- [ ] Sin permisos solicitados; sin tráfico de red.
-- [ ] APK firmado, `versionCode` incrementado y `apksigner verify` OK.
+Local (requiere JDK 21 + Android SDK 36 + Node 22):
 
-### Fase 6 — Futuro (opcional)
+```bash
+cd native
+npm ci
+npm run android:sync          # copia www/ y ejecuta cap sync
+cd android
+./gradlew assembleDebug
+# APK: app/build/outputs/apk/debug/app-debug.apk
+```
+
+En este entorno arm64/proot no hay SDK de Android, así que el build real corre
+en **GitHub Actions** con `.github/workflows/android.yml`:
+
+- Node 22 + JDK 21 (Temurin) + `android-actions/setup-android`;
+- instala `platforms;android-36` y `build-tools;36.0.0`;
+- `npm ci`, `npm run android:sync`, `./gradlew assembleDebug`;
+- publica `codeagenda-debug-apk` con el APK y su `sha256`.
+
+También se puede disparar a mano desde la pestaña **Actions**.
+
+### 6.5 Firma y releases
+
+El build actual es debug. Para un release propio:
+
+```bash
+keytool -genkeypair -v -keystore codeagenda-release.jks \
+  -alias codeagenda -keyalg RSA -keysize 4096 -validity 10000
+```
+
+Crear `native/android/keystore.properties` (ignorado por git):
+
+```properties
+storeFile=codeagenda-release.jks
+storePassword=...
+keyAlias=codeagenda
+keyPassword=...
+```
+
+Luego `./gradlew assembleRelease` y verificar con `apksigner verify`.
+El keystore y las contraseñas deben vivir fuera del repo (GitHub Secrets).
+
+**Aviso importante:** un APK release firmado con otra clave **no se puede
+instalar encima** del debug actual. Antes de cambiar, exportá un backup JSON o
+`.cagx` desde la app y volvé a importarlo (o desinstalá el debug sabiendo que
+borra los datos locales).
+
+### 6.6 Criterios de aceptación
+
+Implementado en el código y pendiente de probar en un dispositivo real:
+
+- [x] Sin permiso de INTERNET y sin service worker dentro del APK.
+- [x] Guardar/compartir bloques, backups y ZIP con el share sheet nativo.
+- [x] Compartir texto/archivo desde otra app y abrirlo en CodeAgenda.
+- [x] Abrir `.txt`, `.md`, `.js`, `.json`, etc. desde el gestor de archivos.
+- [x] Bloqueo biométrico opcional y botón atrás integrado.
+- [x] Recordatorios locales con permiso y deep link al bloque.
+- [x] Icono adaptativo, splash y tema de barras.
+- [ ] Instalar en modo avión y comprobar que no hay tráfico.
+- [ ] Crear/editar/borrar, matar el proceso y verificar persistencia.
+- [ ] Probar backup JSON y `.cagx` (contraseña correcta e incorrecta).
+- [ ] Probar rotación, teclado, fuente grande y `prefers-reduced-motion`.
+- [ ] Probar huella/rostro con bloqueo activado y cancelación.
+- [ ] Verificar `apksigner verify` del release y el `versionCode` final.
+
+### 6.7 Futuro (opcional)
 
 - Almacenamiento nativo cifrado (SQLCipher o Keystore + AES) para el APK.
+- Firma de release automatizada con secrets y publicación en GitHub Releases.
 - IndexedDB para levantar el límite de localStorage.
 - Exportación programada y verificación de integridad de backups.
 - Sincronización **opt-in** cifrada de extremo a extremo (si algún día se pide;

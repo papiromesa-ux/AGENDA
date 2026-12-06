@@ -30,6 +30,12 @@
   --warn: #ffcf6b;
   --ok: #45ffa2;
 
+  /* Capacitor (APK) inyecta --safe-area-inset-*; en la web caemos a env(). */
+  --sat: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --sab: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --sal: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
+  --sar: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
+
   --smoke-a: rgba(69, 255, 162, 0.20);
   --smoke-b: rgba(0, 229, 255, 0.12);
   --smoke-c: rgba(120, 255, 200, 0.10);
@@ -426,7 +432,7 @@ main,
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  padding: calc(10px + env(safe-area-inset-top)) clamp(14px, 3vw, 26px) 10px;
+  padding: calc(10px + var(--sat)) calc(clamp(14px, 3vw, 26px) + var(--sar)) 10px calc(clamp(14px, 3vw, 26px) + var(--sal));
   background: linear-gradient(180deg, var(--header-a), var(--header-b));
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
@@ -1050,7 +1056,7 @@ main {
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  padding: 14px clamp(14px, 3vw, 26px) calc(18px + env(safe-area-inset-bottom));
+  padding: 14px calc(clamp(14px, 3vw, 26px) + var(--sar)) calc(18px + var(--sab)) calc(clamp(14px, 3vw, 26px) + var(--sal));
   border-top: 1px solid var(--line);
   color: var(--faint);
   font-size: 10.5px;
@@ -1068,7 +1074,9 @@ dialog.sheet {
   color: var(--ink);
   width: min(720px, calc(100vw - 26px));
   max-width: none;
-  max-height: calc(100dvh - 26px);
+  max-height: calc(100dvh - 26px - var(--sat) - var(--sab));
+  margin-top: calc(13px + var(--sat));
+  margin-bottom: calc(13px + var(--sab));
   box-shadow: 0 30px 90px rgba(0, 0, 0, 0.8), 0 0 60px rgba(69, 255, 162, 0.06);
   overflow: hidden;
 }
@@ -1380,7 +1388,7 @@ body.drag-over::before {
 .toasts {
   position: fixed;
   left: 50%;
-  bottom: calc(18px + env(safe-area-inset-bottom));
+  bottom: calc(18px + var(--sab));
   transform: translateX(-50%);
   z-index: 500;
   display: flex;
@@ -1429,6 +1437,87 @@ body.drag-over::before {
 }
 @keyframes toast-out {
   to { opacity: 0; transform: translateY(6px); }
+}
+
+/* ===================== NATIVO / APK ===================== */
+
+body:not(.native) .native-only { display: none !important; }
+
+.field select {
+  width: 100%;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  color: var(--ink);
+  font-size: 13px;
+  outline: none;
+  min-width: 0;
+  transition: 0.18s;
+}
+.field select:focus {
+  border-color: var(--line-2);
+  box-shadow: 0 0 0 3px rgba(69, 255, 162, 0.06);
+}
+
+/* Bloqueo biométrico: pantalla completa por encima del boot. */
+.lock {
+  position: fixed;
+  inset: 0;
+  z-index: 12000;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  overflow: hidden;
+  background:
+    radial-gradient(90% 70% at 50% 45%, var(--boot-a) 0%, var(--boot-b) 70%);
+}
+
+.lock-box {
+  position: relative;
+  z-index: 2;
+  width: min(430px, 100%);
+  padding: 28px 24px;
+  border: 1px solid var(--line-2);
+  border-radius: 16px;
+  background: linear-gradient(175deg, var(--dialog-a) 0%, var(--dialog-b) 100%);
+  box-shadow: var(--shadow), var(--glow-soft);
+  text-align: center;
+}
+
+.lock-mark {
+  margin-bottom: 8px;
+  color: var(--dim);
+  font-size: 34px;
+  letter-spacing: 0.08em;
+}
+.lock-mark b { color: var(--accent); }
+
+.lock-box h2 {
+  margin-bottom: 8px;
+  color: var(--accent);
+  font-size: 18px;
+  letter-spacing: 0.06em;
+}
+
+.lock-box p {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.lock-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.lock-hint {
+  margin-top: 16px;
+  color: var(--faint) !important;
+  font-size: 10.5px !important;
+  letter-spacing: 0.06em;
 }
 
 /* ===================== RESPONSIVE ===================== */
@@ -1497,7 +1586,7 @@ body.drag-over::before {
 /* ===================== PRINT ===================== */
 
 @media print {
-  .ambient, .top, .toolbar, .stats, .foot, .card-actions, .pin, .toasts, .boot { display: none !important; }
+  .ambient, .top, .toolbar, .stats, .foot, .card-actions, .pin, .toasts, .boot, .lock { display: none !important; }
   body { background: #fff; color: #000; }
   .blocks { display: block; }
   .card { break-inside: avoid; border-color: #ccc; box-shadow: none; margin-bottom: 12px; }

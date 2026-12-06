@@ -43,6 +43,21 @@
     <div class="noscript">Este taller necesita JavaScript para funcionar. Activalo y recargá.</div>
   </noscript>
 
+  <!-- ================= BLOQUEO NATIVO (APK) ================= -->
+  <div id="lock" class="lock" hidden role="dialog" aria-modal="true" aria-labelledby="lock-title">
+    <div class="boot-smoke" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="lock-box">
+      <div class="lock-mark" aria-hidden="true">&lt;<b>$</b>&gt;</div>
+      <h2 id="lock-title">codeagenda bloqueada</h2>
+      <p id="lock-msg">Confirmá tu identidad para ver tus bloques.</p>
+      <div class="lock-actions">
+        <button id="lock-retry" class="btn primary" type="button">desbloquear</button>
+        <button id="lock-exit" class="btn ghost" type="button">salir</button>
+      </div>
+      <p class="lock-hint">huella / rostro · los datos siguen solo en este dispositivo</p>
+    </div>
+  </div>
+
   <!-- ================= HEADER ================= -->
   <header class="top">
     <div class="brand">
@@ -210,6 +225,8 @@
       <footer class="sheet-foot">
         <button class="btn ghost" type="button" id="v-copy">copiar</button>
         <button class="btn ghost" type="button" id="v-download">descargar</button>
+        <button class="btn ghost native-only" type="button" id="v-share" hidden>compartir</button>
+        <button class="btn ghost native-only" type="button" id="v-remind" hidden>recordar</button>
         <button class="btn primary" type="button" id="v-edit">editar</button>
       </footer>
     </div>
@@ -258,6 +275,34 @@
     </form>
   </dialog>
 
+  <!-- ================= RECORDATORIO (APK) ================= -->
+  <dialog id="dlg-remind" class="sheet dlg confirm" aria-labelledby="r-title">
+    <div class="sheet-inner">
+      <header class="sheet-head">
+        <h2 id="r-title">recordatorio</h2>
+        <button class="x" type="button" data-close aria-label="Cerrar">✕</button>
+      </header>
+      <div class="sheet-body">
+        <p id="r-body" class="confirm-body"></p>
+        <label class="field">
+          <span>avisar en</span>
+          <select id="r-min">
+            <option value="5">5 minutos</option>
+            <option value="15" selected>15 minutos</option>
+            <option value="30">30 minutos</option>
+            <option value="60">1 hora</option>
+            <option value="180">3 horas</option>
+            <option value="1440">mañana</option>
+          </select>
+        </label>
+      </div>
+      <footer class="sheet-foot">
+        <button class="btn ghost" type="button" data-close>cancelar</button>
+        <button class="btn primary" type="button" id="r-go">programar</button>
+      </footer>
+    </div>
+  </dialog>
+
   <!-- ================= MENU ================= -->
   <dialog id="dlg-menu" class="sheet dlg menu" aria-labelledby="menu-title">
     <div class="sheet-inner">
@@ -275,7 +320,10 @@
         <button type="button" data-cmd="theme"><span>tema</span><small id="menu-theme">phosphor</small></button>
         <button type="button" data-cmd="smoke"><span>humo</span><small id="menu-smoke">full</small></button>
         <button type="button" data-cmd="sound"><span>sonido</span><small id="menu-sound">on</small></button>
-        <button type="button" data-cmd="install"><span>instalar app</span><small>pwa</small></button>
+        <button type="button" data-cmd="haptics" class="native-only" id="menu-haptics-item" hidden><span>vibración</span><small id="menu-haptics">on</small></button>
+        <button type="button" data-cmd="lock" class="native-only" id="menu-lock-item" hidden><span>bloqueo biométrico</span><small id="menu-lock">off</small></button>
+        <button type="button" data-cmd="share-app" class="native-only" id="menu-share-app" hidden><span>compartir app</span><small>APK</small></button>
+        <button type="button" data-cmd="install" id="menu-install"><span>instalar app</span><small>pwa</small></button>
         <hr />
         <button type="button" data-cmd="stats"><span>diagnóstico</span><small>local</small></button>
         <button type="button" data-cmd="help"><span>ayuda / atajos</span><small>?</small></button>
