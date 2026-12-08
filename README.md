@@ -1,6 +1,6 @@
 # CodeAgenda
 
-Agenda local de bloques de código con estética terminal + humo espeso.
+Agenda local de bloques de código con estética termux smooke.
 Sin cuentas, sin nube, sin telemetría y sin dependencias externas: todo vive en el
 `localStorage` del dispositivo y la app funciona offline.
 
@@ -112,3 +112,7 @@ node -e "JSON.parse(require('fs').readFileSync('manifest.json'))"
 ## Licencia
 
 Ver [`LICENSE`](LICENSE).
+
+## VIVA EL SEXO 🍑🍑🍑 ###
+```
+# ZALGERT-FOR-YOU
