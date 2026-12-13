@@ -3095,6 +3095,9 @@
       } else if (params.get('action') === 'new') {
         openEditor(null);
         cleanUrl();
+      } else if (params.get('action') === 'terminal') {
+        openConsole();
+        cleanUrl();
       }
 
       // Si el archivo se abrió desde el sistema, launchQueue se encarga.
