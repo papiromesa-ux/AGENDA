@@ -1,11 +1,11 @@
-/* CodeAgenda v2.0 — service worker
+/* CodeAgenda v2.1 — service worker
    - Precarga tolerante a fallos (un asset faltante no rompe la instalación).
    - Navegación: network-first con fallback offline.
    - Assets: stale-while-revalidate.
    - Share Target real (guarda el payload y la app lo consume).
    - Actualización controlada por la app (SKIP_WAITING). */
 
-const VERSION = 'codeagenda-v2.0.1';
+const VERSION = 'codeagenda-v2.1.0';
 const CORE_CACHE = VERSION;
 const SHARED_CACHE = 'codeagenda-shared';
 
@@ -88,7 +88,7 @@ async function handleNavigation(request) {
     if (cached) return cached;
     return new Response(
       '<!doctype html><meta charset="utf-8"><title>CodeAgenda offline</title>' +
-      '<body style="background:#040806;color:#45ffa2;font-family:monospace;padding:2rem">' +
+      '<body style="background:#0a0a0a;color:#f2f2f2;font-family:monospace;padding:2rem">' +
       '<h1>sin conexión</h1><p>CodeAgenda no está cacheada todavía. Abrila una vez con internet y volvé a intentar.</p>',
       { status: 503, headers: { 'Content-Type': 'text/html;charset=utf-8' } }
     );

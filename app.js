@@ -1,6 +1,6 @@
 /* ==========================================================================
-   CodeAgenda v2.0 — lógica local, sin dependencias externas.
-   Seguridad: nunca se inyecta HTML de usuario; todo va por textContent.
+   CodeAgenda v2.1 — bloques y terminal de descargas.
+   Aquí no se mete HTML de nadie: todo va con textContent y así dormimos tranquilos.
    ========================================================================== */
 'use strict';
 
@@ -21,8 +21,14 @@
   const PREVIEW_LINES = 70;
   const PBKDF2_ITERATIONS = 250000;
 
-  const THEMES = ['phosphor', 'amber', 'ice'];
+  const THEMES = ['noche', 'dia'];
+  const THEME_ALIASES = { phosphor: 'noche', amber: 'noche', ice: 'dia', dark: 'noche', light: 'dia', smoke: 'noche' };
   const SMOKES = ['full', 'low', 'off'];
+
+  const FILE_DB = 'codeagenda.files.v1';
+  const FILE_STORE = 'files';
+  const FILE_LIMIT = 120 * 1024 * 1024;   // 120 MB por archivo, para no ahogar el teléfono
+  const TEXT_PREVIEW = 14000;
 
   const EXT_LANG = {
     js: 'js', mjs: 'js', cjs: 'js', jsx: 'js', ts: 'ts', tsx: 'ts',
@@ -201,7 +207,7 @@
     busy: false
   };
 
-  let settings = { theme: 'phosphor', smoke: 'full', sound: true, haptics: true, lock: false };
+  let settings = { theme: 'noche', smoke: 'full', haptics: true, lock: false, mini: false };
 
   /* ============================== NATIVO ================================ */
 
@@ -278,20 +284,21 @@
     // Capacitor 8: SystemBars es el plugin recomendado para Android 16+.
     const Bars = nativePlugin('SystemBars');
     if (Bars && typeof Bars.setStyle === 'function') {
+      const barStyle = settings.theme === 'dia' ? 'LIGHT' : 'DARK';
       try {
-        Promise.resolve(Bars.setStyle({ bar: 'StatusBar', style: 'DARK' })).catch(() => {});
-        Promise.resolve(Bars.setStyle({ bar: 'NavigationBar', style: 'DARK' })).catch(() => {});
+        Promise.resolve(Bars.setStyle({ bar: 'StatusBar', style: barStyle })).catch(() => {});
+        Promise.resolve(Bars.setStyle({ bar: 'NavigationBar', style: barStyle })).catch(() => {});
       } catch (_) { /* noop */ }
     }
 
     // Compatibilidad con el plugin StatusBar en Android < 16.
-    const backgrounds = { phosphor: '#050a08', amber: '#0b0703', ice: '#03090c' };
-    const bg = backgrounds[settings.theme] || '#050a08';
+    const backgrounds = { noche: '#0a0a0a', dia: '#f4f4f4' };
+    const bg = backgrounds[settings.theme] || '#0a0a0a';
     const SB = nativePlugin('StatusBar');
     if (!SB) return;
     try {
       if (typeof SB.setBackgroundColor === 'function') Promise.resolve(SB.setBackgroundColor({ color: bg })).catch(() => {});
-      if (typeof SB.setStyle === 'function') Promise.resolve(SB.setStyle({ style: 'DARK' })).catch(() => {});
+      if (typeof SB.setStyle === 'function') Promise.resolve(SB.setStyle({ style: settings.theme === 'dia' ? 'LIGHT' : 'DARK' })).catch(() => {});
     } catch (_) { /* noop */ }
   }
 
@@ -390,20 +397,29 @@
     return [];
   }
 
+  function themeName(raw) {
+    // Acepta “día” con tilde y los nombres viejos; si no, devuelve vacío.
+    const name = String(raw == null ? '' : raw).toLowerCase()
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+    if (THEMES.indexOf(name) !== -1) return name;
+    return THEME_ALIASES[name] || '';
+  }
+
   function loadSettings() {
+    const fallback = { theme: 'noche', smoke: 'full', haptics: true, lock: false, mini: false };
     const raw = lsGet(SETTINGS_KEY);
-    if (!raw) return { theme: 'phosphor', smoke: 'full', sound: true, haptics: true, lock: false };
+    if (!raw) return fallback;
     try {
       const s = JSON.parse(raw);
       return {
-        theme: THEMES.indexOf(s.theme) !== -1 ? s.theme : 'phosphor',
+        theme: themeName(s.theme) || 'noche',
         smoke: SMOKES.indexOf(s.smoke) !== -1 ? s.smoke : 'full',
-        sound: s.sound !== false,
         haptics: s.haptics !== false,
-        lock: s.lock === true
+        lock: s.lock === true,
+        mini: s.mini === true
       };
     } catch (_) {
-      return { theme: 'phosphor', smoke: 'full', sound: true, haptics: true, lock: false };
+      return fallback;
     }
   }
 
@@ -424,60 +440,225 @@
     lsSet(SETTINGS_KEY, JSON.stringify(settings));
   }
 
-  /* ================================ SONIDO =============================== */
+  /* ============================ ARCHIVOS BAJADOS ========================= */
+  // Los archivos van a IndexedDB, no a localStorage: así una descarga grande no
+  // te revienta la agenda ni borra los bloques cuando se llena la cuota.
 
-  let audioCtx = null;
-  let audioUnlocked = false;
+  let fileDbPromise = null;
+  let fileFallback = [];
 
-  function unlockAudio() {
-    audioUnlocked = true;
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
-    try {
-      if (!audioCtx) audioCtx = new AC();
-      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
-    } catch (_) { /* noop */ }
+  function fileDb() {
+    if (fileDbPromise) return fileDbPromise;
+    fileDbPromise = new Promise((resolve, reject) => {
+      if (!window.indexedDB) { reject(new Error('este navegador no tiene IndexedDB')); return; }
+      const req = window.indexedDB.open(FILE_DB, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(FILE_STORE)) {
+          const store = db.createObjectStore(FILE_STORE, { keyPath: 'id' });
+          store.createIndex('at', 'at');
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error('no se pudo abrir la bodega de archivos'));
+    });
+    return fileDbPromise;
   }
 
+  function dbRequest(mode, run) {
+    return fileDb().then((db) => new Promise((resolve, reject) => {
+      const tx = db.transaction(FILE_STORE, mode);
+      const store = tx.objectStore(FILE_STORE);
+      let req;
+      try { req = run(store); } catch (err) { reject(err); return; }
+      tx.oncomplete = () => resolve(req && 'result' in req ? req.result : undefined);
+      tx.onerror = () => reject(tx.error || new Error('falló la bodega de archivos'));
+      tx.onabort = () => reject(tx.error || new Error('se canceló la bodega de archivos'));
+    }));
+  }
+
+  async function filePut(record) {
+    try {
+      await dbRequest('readwrite', (store) => store.put(record));
+    } catch (_) {
+      // Si IndexedDB no está disponible, al menos funciona mientras la app siga abierta.
+      fileFallback = fileFallback.filter((f) => f.id !== record.id);
+      fileFallback.unshift(record);
+    }
+  }
+
+  async function fileAll() {
+    try {
+      const list = await dbRequest('readonly', (store) => store.getAll());
+      return (list || []).sort((a, b) => (b.at || 0) - (a.at || 0));
+    } catch (_) {
+      return fileFallback.slice().sort((a, b) => (b.at || 0) - (a.at || 0));
+    }
+  }
+
+  async function fileGet(id) {
+    try {
+      return await dbRequest('readonly', (store) => store.get(id));
+    } catch (_) {
+      return fileFallback.find((f) => f.id === id) || null;
+    }
+  }
+
+  async function fileDelete(id) {
+    try {
+      await dbRequest('readwrite', (store) => store.delete(id));
+    } catch (_) {
+      fileFallback = fileFallback.filter((f) => f.id !== id);
+    }
+  }
+
+  async function fileClear() {
+    try {
+      await dbRequest('readwrite', (store) => store.clear());
+    } catch (_) {
+      /* la bodega ya estaba vacía o no existe */
+    }
+    fileFallback = [];
+  }
+
+  function fileNameFromUrl(url, fallback) {
+    try {
+      const u = new URL(url, location.href);
+      const raw = decodeURIComponent((u.pathname.split('/').pop() || '').trim());
+      const clean = safeBase(raw || fallback || 'descarga');
+      return clean || fallback || 'descarga';
+    } catch (_) {
+      return safeBase(fallback || 'descarga') || 'descarga';
+    }
+  }
+
+  function nameFromDisposition(value) {
+    if (!value) return '';
+    const star = /filename\*=UTF-8''([^;]+)/i.exec(value);
+    if (star) {
+      try { return decodeURIComponent(star[1].replace(/["']/g, '')); } catch (_) { /* noop */ }
+    }
+    const plain = /filename="?([^";]+)"?/i.exec(value);
+    return plain ? plain[1].trim() : '';
+  }
+
+  function parseDownloadArgs(text) {
+    const parts = String(text || '').match(/"[^"]*"|'[^']*'|\S+/g) || [];
+    let url = '';
+    let name = '';
+    let autoSave = false;
+    for (let i = 0; i < parts.length; i++) {
+      const raw = parts[i];
+      const p = raw.replace(/^['"]|['"]$/g, '');
+      if (p === '-O' || p === '--output') {
+        name = String(parts[++i] || '').replace(/^['"]|['"]$/g, '');
+      } else if (p === '--save' || p === '-s') {
+        autoSave = true;
+      } else if (!url && /^https?:\/\/\S+$/i.test(p)) {
+        url = p;
+      } else if (!name && !p.startsWith('-')) {
+        name = p;
+      }
+    }
+    return { url: url, name: name, autoSave: autoSave };
+  }
+
+  async function fetchFile(url, onProgress) {
+    if (!/^https:\/\//i.test(url)) {
+      throw new Error('solo bajo enlaces https:// (por seguridad)');
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 180000);
+    try {
+      const res = await fetch(url, {
+        method: 'GET',
+        credentials: 'omit',
+        cache: 'no-store',
+        redirect: 'follow',
+        signal: controller.signal
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const declared = Number(res.headers.get('content-length')) || 0;
+      if (declared > FILE_LIMIT) throw new Error('el archivo pasa de 120 MB');
+
+      const type = res.headers.get('content-type') || 'application/octet-stream';
+      let blob;
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        const chunks = [];
+        let received = 0;
+        while (true) {
+          const step = await reader.read();
+          if (step.done) break;
+          received += step.value.length;
+          if (received > FILE_LIMIT) {
+            try { controller.abort(); } catch (_) { /* noop */ }
+            throw new Error('el archivo pasa de 120 MB');
+          }
+          chunks.push(step.value);
+          if (onProgress) onProgress(received, declared);
+        }
+        blob = new Blob(chunks, { type: type });
+      } else {
+        blob = await res.blob();
+        if (blob.size > FILE_LIMIT) throw new Error('el archivo pasa de 120 MB');
+        if (onProgress) onProgress(blob.size, declared);
+      }
+
+      const disposition = nameFromDisposition(res.headers.get('content-disposition'));
+      return { blob: blob, type: type, name: disposition, size: blob.size };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function saveDownloadedFile(url, wantedName, autoSave) {
+    const fallbackName = fileNameFromUrl(url, 'descarga');
+    printOut('bajando ' + (wantedName || fallbackName) + '…', 'dim');
+    setTermStatus('conectando…');
+    let lastPaint = 0;
+    const got = await fetchFile(url, (received, total) => {
+      const t = Date.now();
+      if (t - lastPaint < 120) return;
+      lastPaint = t;
+      setTermStatus(total
+        ? 'bajando ' + fmtBytes(received) + ' de ' + fmtBytes(total)
+        : 'bajando ' + fmtBytes(received));
+    });
+
+    const name = safeBase(wantedName || got.name || fallbackName) || fallbackName;
+    const record = {
+      id: uid(),
+      name: name,
+      type: got.type || 'application/octet-stream',
+      size: got.size,
+      at: Date.now(),
+      blob: got.blob
+    };
+    await filePut(record);
+    setTermStatus('listo');
+    printOut('ok · ' + name + ' · ' + fmtBytes(got.size), 'ok');
+    printOut('quedó en archivos. usá "save ' + name + '" para guardarlo en el teléfono.', 'dim');
+
+    if (autoSave) {
+      const mode = await saveBlob(name, got.blob);
+      printOut(mode === 'native' ? 'guardado con el menú de compartir.' : 'descarga del navegador lista.', 'ok');
+    }
+    return record;
+  }
+
+  function explainDownloadError(err) {
+    if (!navigator.onLine) return 'no hay internet.';
+    if (err && err.name === 'AbortError') return 'se tardó más de 3 minutos y lo corté.';
+    if (err && /HTTP \d+/.test(err.message)) return err.message + '.';
+    return 'no se pudo bajar. Puede ser CORS del servidor o que el enlace no sea directo. En el APK funciona mejor; en el navegador probá raw.githubusercontent.com.';
+  }
+
+  /* ================================ AVISOS =============================== */
+
+  // La app es muda a propósito: solo vibra si el usuario lo tiene activo.
   function beep(kind) {
     if (kind === 'ok' || kind === 'err') haptic(kind);
-    if (!settings.sound || !audioUnlocked || !audioCtx) return;
-    const t = audioCtx.currentTime;
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.connect(gain);
-    gain.connect(audioCtx.destination);
-    let dur = 0.06;
-    let vol = 0.035;
-
-    if (kind === 'ok') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(520, t);
-      osc.frequency.setValueAtTime(780, t + 0.07);
-      dur = 0.16;
-    } else if (kind === 'err') {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(180, t);
-      osc.frequency.exponentialRampToValueAtTime(90, t + 0.16);
-      dur = 0.18;
-      vol = 0.045;
-    } else if (kind === 'type') {
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(1200, t);
-      dur = 0.025;
-      vol = 0.012;
-    } else {
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(620, t);
-      osc.frequency.exponentialRampToValueAtTime(300, t + 0.05);
-      dur = 0.05;
-    }
-
-    gain.gain.setValueAtTime(vol, t);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    osc.start(t);
-    osc.stop(t + dur + 0.02);
-    osc.onended = () => { try { osc.disconnect(); gain.disconnect(); } catch (_) { /* noop */ } };
   }
 
   /* ================================ TOASTS =============================== */
@@ -530,30 +711,34 @@
   function applySettings() {
     document.documentElement.dataset.theme = settings.theme;
     document.documentElement.dataset.smoke = settings.smoke;
+    document.body.classList.toggle('window-mode', settings.mini === true);
 
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
-      const colors = { phosphor: '#050a08', amber: '#0b0703', ice: '#03090c' };
-      meta.setAttribute('content', colors[settings.theme] || '#050a08');
+      const colors = { noche: '#0a0a0a', dia: '#f4f4f4' };
+      meta.setAttribute('content', colors[settings.theme] || '#0a0a0a');
     }
 
     const mt = $('#menu-theme');
-    if (mt) mt.textContent = settings.theme;
+    if (mt) mt.textContent = settings.theme === 'dia' ? 'día' : 'noche';
     const ms = $('#menu-smoke');
     if (ms) ms.textContent = settings.smoke;
-    const msound = $('#menu-sound');
-    if (msound) msound.textContent = settings.sound ? 'on' : 'off';
+    const mwin = $('#menu-window');
+    if (mwin) mwin.textContent = settings.mini ? 'on' : 'off';
     const mhaptics = $('#menu-haptics');
     if (mhaptics) mhaptics.textContent = settings.haptics === false ? 'off' : 'on';
     const mlock = $('#menu-lock');
     if (mlock) mlock.textContent = settings.lock ? 'on' : 'off';
+    const winBtn = $('#btn-window');
+    if (winBtn) winBtn.setAttribute('aria-pressed', settings.mini ? 'true' : 'false');
 
     syncNativeChrome();
   }
 
   function setTheme(name) {
-    if (THEMES.indexOf(name) === -1) throw new Error('tema inválido: ' + name);
-    settings.theme = name;
+    const next = themeName(name);
+    if (!next) throw new Error('tema inválido');
+    settings.theme = next;
     persistSettings();
     applySettings();
   }
@@ -562,7 +747,12 @@
     const i = THEMES.indexOf(settings.theme);
     setTheme(THEMES[(i + 1) % THEMES.length]);
     beep('tick');
-    toast('tema: ' + settings.theme);
+    toast('tema: ' + (settings.theme === 'dia' ? 'día' : 'noche'));
+  }
+
+  function toggleTheme() {
+    setTheme(settings.theme === 'dia' ? 'noche' : 'dia');
+    toast(settings.theme === 'dia' ? 'tema día: fondo blanco, letra negra.' : 'tema noche: fondo negro, letra blanca.');
   }
 
   function setSmoke(name) {
@@ -579,12 +769,12 @@
     toast('humo: ' + settings.smoke);
   }
 
-  function toggleSound() {
-    settings.sound = !settings.sound;
+  function toggleMiniWindow(force) {
+    settings.mini = typeof force === 'boolean' ? force : !settings.mini;
     persistSettings();
     applySettings();
-    if (settings.sound) { unlockAudio(); beep('ok'); }
-    toast('sonido: ' + (settings.sound ? 'on' : 'off'), settings.sound ? 'ok' : 'warn');
+    beep('tick');
+    toast(settings.mini ? 'modo ventana: pantalla chiquita.' : 'pantalla completa.', 'ok');
   }
 
   function toggleHaptics() {
@@ -1560,14 +1750,17 @@
   /* =============================== BORRAR TODO ========================== */
 
   async function wipeAll() {
-    if (!state.blocks.length) { toast('ya está vacío.', 'warn'); return; }
+    let files = 0;
+    try { files = (await fileAll()).length; } catch (_) { files = 0; }
+    if (!state.blocks.length && !files) { toast('ya está vacío.', 'warn'); return; }
     const ok = await askConfirm({
       title: 'borrar todo',
-      body: 'Se van a borrar los ' + state.blocks.length + ' bloques de este dispositivo. No hay papelera ni recuperación. Exportá un backup antes si los necesitás.',
+      body: 'Se van a borrar ' + state.blocks.length + ' bloque(s) y ' + files + ' descarga(s) de este teléfono. No hay papelera. Exportá un backup antes si los necesitás.',
       yes: 'borrar todo'
     });
     if (!ok) return;
 
+    await fileClear();
     state.blocks = [];
     state.storeBytes = 0;
     state.loadWarning = '';
@@ -1594,10 +1787,8 @@
   function bindDialogBasics(dlg) {
     if (!dlg) return;
     dlg.addEventListener('click', (e) => {
-      if (e.target !== dlg) return;
-      const r = dlg.getBoundingClientRect();
-      const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-      if (!inside) dlg.close();
+      // Si el clic cae en el fondo del diálogo (no en el contenido), se cierra.
+      if (e.target === dlg) dlg.close();
     });
     $$('[data-close]', dlg).forEach((btn) => {
       btn.addEventListener('click', () => dlg.close());
@@ -1606,45 +1797,52 @@
 
   [dlgEditor, dlgViewer, dlgConfirm, dlgPass, $('#dlg-menu'), $('#dlg-console'), $('#dlg-remind')].forEach(bindDialogBasics);
 
-  /* ============================== CONSOLA =============================== */
+  /* ============================== TERMINAL ============================== */
 
   const dlgConsole = $('#dlg-console');
   const consoleOut = $('#console-out');
   const consoleForm = $('#console-form');
   const consoleIn = $('#console-in');
+  const consoleStatus = $('#console-status');
   let consoleBooted = false;
+
+  const COMMANDS = [
+    'help', 'wget', 'curl', 'descargar', 'traer', 'files', 'cat', 'save', 'cp', 'rm',
+    'df', 'ls', 'find', 'open', 'new', 'import', 'export', 'zip', 'theme', 'smoke',
+    'window', 'haptics', 'lock', 'share', 'stats', 'wipe', 'clear', 'exit'
+  ];
+
+  function setTermStatus(text) {
+    if (consoleStatus) consoleStatus.textContent = text || 'listo';
+  }
 
   function printOut(text, cls) {
     const line = document.createElement('div');
     line.className = 'out-line' + (cls ? ' ' + cls : '');
     line.textContent = text;
     consoleOut.appendChild(line);
-    while (consoleOut.children.length > 400) consoleOut.firstElementChild.remove();
+    while (consoleOut.children.length > 500) consoleOut.firstElementChild.remove();
     consoleOut.scrollTop = consoleOut.scrollHeight;
   }
 
   function printHelp() {
     printOut([
-      'comandos:',
-      '  new                 crear bloque',
-      '  ls                  listar títulos visibles',
-      '  find <texto>        buscar en todo',
-      '  open <n>            abrir el resultado n',
-      '  export              backup JSON plano',
-      '  export encrypt      backup cifrado AES-256-GCM',
-      '  import              importar archivos',
-      '  zip                 descargar todo en .zip',
-      '  theme [phosphor|amber|ice]',
-      '  smoke [full|low|off]',
-      '  sound [on|off]',
-      '  haptics [on|off]    vibración (APK)',
-      '  lock                bloqueo biométrico (APK)',
-      '  share               compartir la app',
-      '  stats               diagnóstico local',
-      '  wipe                borrar todo',
-      '  install             instalar como app',
-      '  update              buscar actualización',
-      '  clear · exit        limpiar · cerrar'
+      'terminal de descargas y bloques:',
+      '',
+      '  wget <url> [nombre]     baja a ~/descargas',
+      '  wget <url> --save       baja y abre el guardado',
+      '  traer <url>             baja texto y lo hace bloque',
+      '  files                   lista lo bajado',
+      '  cat <n> · save <n>      ver o guardar una descarga',
+      '  cp <n> · rm <n>         copiar o borrar una descarga',
+      '  df                      cuánto espacio queda',
+      '',
+      '  ls · find <texto> · open <n>',
+      '  new · import · export · zip',
+      '  theme [noche|dia] · smoke [full|low|off]',
+      '  window · stats · wipe · clear · exit',
+      '',
+      'pegá una URL con el botón “pegar” y dale enter.'
     ].join('\n'), 'dim');
   }
 
@@ -1652,8 +1850,8 @@
     if (!dlgConsole.open) {
       showSheet(dlgConsole);
       if (!consoleBooted) {
-        printOut('codeagenda v2.0 · consola local', 'ok');
-        printOut('sin red, sin telemetría. escribí help.', 'dim');
+        printOut('terminal lista · ~/descargas', 'ok');
+        printOut('wget <url> baja un archivo. help para ver todo.', 'dim');
         consoleBooted = true;
       }
     }
@@ -1666,22 +1864,123 @@
     }, 60);
   }
 
-  function statsReport() {
+  async function readClipboard() {
+    if (isNative()) {
+      try {
+        const res = await nativeCall('Clipboard', 'read');
+        if (res && typeof res.value === 'string') return res.value;
+      } catch (_) { /* sigue el camino web */ }
+    }
+    try {
+      if (navigator.clipboard && window.isSecureContext) return await navigator.clipboard.readText();
+    } catch (_) { /* el navegador puede pedir permiso */ }
+    return '';
+  }
+
+  async function pasteIntoConsole() {
+    const raw = await readClipboard();
+    const text = String(raw || '').replace(/\r/g, '').trim();
+    if (!text) {
+      printOut('no pude leer el portapapeles. Pegá con el teclado.', 'warn');
+      return;
+    }
+    const first = text.split('\n').find((line) => line.trim()) || '';
+    consoleIn.value = text.length <= 600 && text.indexOf('\n') === -1 ? text : first.trim();
+    consoleIn.focus();
+    setTermStatus('pegado · enter para correr');
+  }
+
+  async function copyConsole() {
+    const text = Array.from(consoleOut.children).map((line) => line.textContent).join('\n');
+    if (!text.trim()) { toast('no hay nada que copiar.', 'warn'); return; }
+    const ok = await copyText(text);
+    toast(ok ? 'salida copiada.' : 'no se pudo copiar la salida.', ok ? 'ok' : 'err');
+  }
+
+  async function fileLine(file) {
+    return file.name + '  ' + fmtBytes(file.size || (file.blob && file.blob.size) || 0) + '  ' + fmtAgo(file.at);
+  }
+
+  async function listDownloads(verbose) {
+    const list = await fileAll();
+    if (!list.length) {
+      printOut('no hay archivos bajados todavía.', 'dim');
+      return list;
+    }
+    for (let i = 0; i < list.length; i++) {
+      printOut(String(i + 1).padStart(2, ' ') + '  ' + await fileLine(list[i]), '');
+    }
+    if (verbose) {
+      printOut('usá cat <n>, save <n>, cp <n> o rm <n>.', 'dim');
+    }
+    return list;
+  }
+
+  async function pickDownload(arg) {
+    const list = await fileAll();
+    if (!list.length) {
+      printOut('no hay archivos bajados. primero usá wget <url>.', 'warn');
+      return null;
+    }
+    const text = String(arg || '').trim();
+    if (!text) {
+      printOut('decime cuál: usá el número o el nombre. probá files.', 'warn');
+      return null;
+    }
+    if (/^\d+$/.test(text)) {
+      const n = parseInt(text, 10);
+      if (n >= 1 && n <= list.length) return list[n - 1];
+    }
+    const q = text.toLowerCase();
+    const exact = list.find((f) => f.name.toLowerCase() === q);
+    if (exact) return exact;
+    const partial = list.find((f) => f.name.toLowerCase().indexOf(q) !== -1);
+    if (partial) return partial;
+    printOut('no encontré “' + text + '”. usá files para ver la lista.', 'warn');
+    return null;
+  }
+
+  async function importFromUrl(url, name) {
+    if (!/^https:\/\//i.test(url)) throw new Error('solo enlaces https://');
+    printOut('trayendo texto…', 'dim');
+    setTermStatus('bajando…');
+    const got = await fetchFile(url, (received, total) => {
+      setTermStatus(total ? 'bajando ' + fmtBytes(received) + ' / ' + fmtBytes(total) : 'bajando ' + fmtBytes(received));
+    });
+    if (got.size > MAX_CODE) throw new Error('el texto pasa de 400 KB');
+    const type = String(got.type || '').toLowerCase();
+    const look = (name || got.name || '').toLowerCase();
+    const textual = /^text\//.test(type) || /json|javascript|xml|x-sh|x-httpd|sql/.test(type) ||
+      /\.(txt|md|markdown|js|mjs|cjs|ts|tsx|jsx|json|css|html|htm|xml|svg|py|sh|bash|yml|yaml|conf|env|sql|rs|go|c|h|cpp|java|php|rb|log)$/.test(look);
+    if (!textual) throw new Error('eso no parece texto; usá wget para guardarlo como archivo');
+    const text = await got.blob.text();
+    const base = safeBase(name || got.name || fileNameFromUrl(url, 'descarga.txt'));
+    if (!addImportedBlock(base, text)) throw new Error('no se pudo crear el bloque (¿llegaste al límite?)');
+    persist();
+    render();
+    setTermStatus('listo');
+    printOut('ok · bloque creado: ' + base + ' · ' + fmtBytes(text.length), 'ok');
+  }
+
+  async function statsReport() {
     let chars = 0;
     let lines = 0;
     state.blocks.forEach((b) => { chars += b.code.length; lines += blockLines(b); });
+    let files = [];
+    try { files = await fileAll(); } catch (_) { files = []; }
+    const fileBytes = files.reduce((sum, f) => sum + (Number(f.size) || 0), 0);
     const sw = navigator.serviceWorker && navigator.serviceWorker.controller ? 'activo' : 'no registrado';
     return [
       'bloques:        ' + state.blocks.length,
       'líneas:         ' + lines,
-      'caracteres:     ' + chars,
       'almacenamiento: ' + fmtBytes(state.storeBytes || chars),
+      'descargas:      ' + files.length + ' archivo(s) · ' + fmtBytes(fileBytes),
       'conexión:       ' + (navigator.onLine ? 'online' : 'offline'),
       'service worker: ' + sw,
       'plataforma:     ' + (isNative() ? 'APK nativa' : 'web'),
-      'cifrado:        ' + (cryptoAvailable() ? 'disponible (WebCrypto)' : 'no disponible'),
+      'cifrado:        ' + (cryptoAvailable() ? 'WebCrypto' : 'no disponible'),
       'tema/humo:      ' + settings.theme + ' / ' + settings.smoke,
-      'sonido:         ' + (settings.sound ? 'on' : 'off'),
+      'ventana:        ' + (settings.mini ? 'chiquita' : 'completa'),
       'vibración:      ' + (settings.haptics === false ? 'off' : 'on'),
       'bloqueo:        ' + (settings.lock ? 'on' : 'off')
     ].join('\n');
@@ -1696,144 +1995,250 @@
     const cmd = (parts.shift() || '').toLowerCase();
     const args = parts.map((p) => p.replace(/^['"]|['"]$/g, ''));
     const arg = args.join(' ').trim();
+    const rest = input.replace(/^\S+\s*/, '').trim();
 
-    switch (cmd) {
-      case 'help':
-      case '?':
-        printHelp();
-        return;
+    try {
+      switch (cmd) {
+        case 'help':
+        case '?':
+          printHelp();
+          return;
 
-      case 'new':
-      case 'nuevo':
-        dlgConsole.close();
-        openEditor(null);
-        return;
+        case 'wget':
+        case 'curl':
+        case 'descargar': {
+          const parsed = parseDownloadArgs(rest);
+          if (!parsed.url) { printOut('uso: wget <https://…> [nombre] [--save]', 'warn'); return; }
+          const record = await saveDownloadedFile(parsed.url, parsed.name, parsed.autoSave);
+          setTermStatus('listo · ' + record.name);
+          return;
+        }
 
-      case 'ls':
-      case 'list': {
-        if (!state.visible.length) { printOut('no hay bloques visibles.', 'dim'); return; }
-        state.visible.slice(0, 25).forEach((b, i) => {
-          printOut(String(i + 1).padStart(2, ' ') + '  ' + b.title + normalizeExt(b.ext) + '  [' + LANG_LABEL[langOf(b)] + ']', '');
-        });
-        if (state.visible.length > 25) printOut('… y ' + (state.visible.length - 25) + ' más', 'dim');
-        return;
+        case 'traer':
+        case 'grab':
+        case 'importar-url': {
+          const parsed = parseDownloadArgs(rest);
+          if (!parsed.url) { printOut('uso: traer <https://…> [nombre]', 'warn'); return; }
+          await importFromUrl(parsed.url, parsed.name);
+          return;
+        }
+
+        case 'files':
+        case 'archivos':
+        case 'ls-files':
+          await listDownloads(true);
+          return;
+
+        case 'cat':
+        case 'ver': {
+          const file = await pickDownload(arg);
+          if (!file) return;
+          const text = await file.blob.text();
+          const cut = text.length > TEXT_PREVIEW;
+          printOut(text.slice(0, TEXT_PREVIEW) + (cut ? '\n… (cortado)' : ''), '');
+          printOut(file.name + ' · ' + fmtBytes(file.size), 'dim');
+          return;
+        }
+
+        case 'save':
+        case 'guardar':
+        case 'bajar': {
+          const file = await pickDownload(arg);
+          if (!file) return;
+          const mode = await saveBlob(file.name, file.blob);
+          printOut(mode === 'native' ? 'listo para guardar o compartir.' : 'descarga del navegador lista.', 'ok');
+          return;
+        }
+
+        case 'cp':
+        case 'copiar': {
+          if (!arg) { await copyConsole(); return; }
+          const file = await pickDownload(arg);
+          if (!file) return;
+          const text = await file.blob.text();
+          const ok = await copyText(text);
+          printOut(ok ? 'copiado: ' + file.name : 'no se pudo copiar.', ok ? 'ok' : 'err');
+          return;
+        }
+
+        case 'rm':
+        case 'borrar-archivo': {
+          if (arg === 'all' || arg === 'todo') {
+            const list = await fileAll();
+            if (!list.length) { printOut('ya está vacío.', 'dim'); return; }
+            printOut('para confirmar escribí: rm all --si', 'warn');
+            return;
+          }
+          if (arg === 'all --si' || arg === 'todo --si') {
+            await fileClear();
+            printOut('archivos borrados.', 'ok');
+            return;
+          }
+          const file = await pickDownload(arg);
+          if (!file) return;
+          await fileDelete(file.id);
+          printOut('borrado: ' + file.name, 'ok');
+          return;
+        }
+
+        case 'df':
+        case 'espacio': {
+          const files = await fileAll();
+          const used = files.reduce((sum, f) => sum + (Number(f.size) || 0), 0);
+          let quotaText = 'no disponible';
+          try {
+            if (navigator.storage && navigator.storage.estimate) {
+              const est = await navigator.storage.estimate();
+              const q = Number(est.quota) || 0;
+              const u = Number(est.usage) || 0;
+              quotaText = fmtBytes(q) + ' total · ' + fmtBytes(u) + ' usados (' + (q ? Math.round(u / q * 100) : 0) + '%)';
+            }
+          } catch (_) { /* noop */ }
+          printOut('descargas: ' + files.length + ' · ' + fmtBytes(used), '');
+          printOut('cuota del navegador: ' + quotaText, 'dim');
+          return;
+        }
+
+        case 'new':
+        case 'nuevo':
+          dlgConsole.close();
+          openEditor(null);
+          return;
+
+        case 'ls':
+        case 'list':
+          if (arg === '-f' || arg === '--files') { await listDownloads(true); return; }
+          if (!state.visible.length) { printOut('no hay bloques visibles.', 'dim'); return; }
+          state.visible.slice(0, 25).forEach((b, i) => {
+            printOut(String(i + 1).padStart(2, ' ') + '  ' + b.title + normalizeExt(b.ext) + '  [' + LANG_LABEL[langOf(b)] + ']', '');
+          });
+          if (state.visible.length > 25) printOut('… y ' + (state.visible.length - 25) + ' más', 'dim');
+          return;
+
+        case 'find':
+        case 'buscar':
+          if (!arg) { printOut('uso: find <texto>', 'warn'); return; }
+          state.query = arg;
+          state.lang = 'all';
+          state.limit = PAGE;
+          searchEl.value = arg;
+          render();
+          printOut('resultados: ' + state.visible.length, 'ok');
+          return;
+
+        case 'open':
+        case 'abrir': {
+          const n = parseInt(arg, 10);
+          if (!isFinite(n) || n < 1 || n > state.visible.length) { printOut('uso: open <n> (1..' + state.visible.length + ')', 'warn'); return; }
+          const block = state.visible[n - 1];
+          dlgConsole.close();
+          openViewer(block);
+          return;
+        }
+
+        case 'export':
+          dlgConsole.close();
+          if (arg === 'encrypt' || arg === 'cifrado' || arg === '--encrypt') await exportEncrypted();
+          else exportJSON();
+          return;
+
+        case 'import':
+        case 'importar':
+          dlgConsole.close();
+          fileImport.click();
+          return;
+
+        case 'zip':
+          exportZip();
+          printOut('generando zip…', 'dim');
+          return;
+
+        case 'theme':
+        case 'tema':
+          if (!arg) { cycleTheme(); printOut('tema: ' + settings.theme, 'ok'); return; }
+          try { setTheme(arg); printOut('tema: ' + settings.theme, 'ok'); } catch (e) { printOut(e.message + ' (usá: noche | dia)', 'err'); }
+          return;
+
+        case 'smoke':
+        case 'humo':
+          if (!arg) { cycleSmoke(); printOut('humo: ' + settings.smoke, 'ok'); return; }
+          try { setSmoke(arg); printOut('humo: ' + settings.smoke, 'ok'); } catch (e) { printOut(e.message + ' (usá: full | low | off)', 'err'); }
+          return;
+
+        case 'window':
+        case 'ventana':
+          toggleMiniWindow(arg === 'on' ? true : arg === 'off' ? false : undefined);
+          printOut('ventana: ' + (settings.mini ? 'chiquita' : 'completa'), 'ok');
+          return;
+
+        case 'haptics':
+        case 'vibrar':
+          if (arg === 'on') { settings.haptics = true; persistSettings(); applySettings(); haptic('ok'); }
+          else if (arg === 'off') { settings.haptics = false; persistSettings(); applySettings(); }
+          else if (!arg) toggleHaptics();
+          else { printOut('uso: haptics on|off', 'warn'); return; }
+          printOut('vibración: ' + (settings.haptics === false ? 'off' : 'on'), 'ok');
+          return;
+
+        case 'lock':
+        case 'bloqueo':
+          await toggleLock();
+          printOut('bloqueo: ' + (settings.lock ? 'on' : 'off'), 'ok');
+          return;
+
+        case 'share':
+        case 'compartir':
+          dlgConsole.close();
+          await shareApp();
+          return;
+
+        case 'stats':
+        case 'stat':
+        case 'diag':
+          printOut(await statsReport(), '');
+          return;
+
+        case 'wipe':
+        case 'borrar':
+          dlgConsole.close();
+          await wipeAll();
+          return;
+
+        case 'install':
+        case 'instalar':
+          await promptInstall();
+          return;
+
+        case 'update':
+        case 'actualizar':
+          await checkForUpdate(true);
+          return;
+
+        case 'clear':
+        case 'cls':
+          consoleOut.replaceChildren();
+          setTermStatus('listo');
+          return;
+
+        case 'exit':
+        case 'quit':
+        case 'q':
+          dlgConsole.close();
+          return;
+
+        case 'sound':
+        case 'sonido':
+          printOut('la app ya no hace ruido. solo vibra si querés.', 'dim');
+          return;
+
+        default:
+          printOut('no conozco “' + cmd + '”. escribí help.', 'err');
       }
-
-      case 'find':
-      case 'buscar':
-        if (!arg) { printOut('uso: find <texto>', 'warn'); return; }
-        state.query = arg;
-        state.lang = 'all';
-        state.limit = PAGE;
-        searchEl.value = arg;
-        render();
-        printOut('resultados: ' + state.visible.length, 'ok');
-        return;
-
-      case 'open':
-      case 'abrir': {
-        const n = parseInt(arg, 10);
-        if (!isFinite(n) || n < 1 || n > state.visible.length) { printOut('uso: open <n> (1..' + state.visible.length + ')', 'warn'); return; }
-        const block = state.visible[n - 1];
-        dlgConsole.close();
-        openViewer(block);
-        return;
-      }
-
-      case 'export':
-        dlgConsole.close();
-        if (arg === 'encrypt' || arg === 'cifrado' || arg === '--encrypt') await exportEncrypted();
-        else exportJSON();
-        return;
-
-      case 'import':
-      case 'importar':
-        dlgConsole.close();
-        fileImport.click();
-        return;
-
-      case 'zip':
-        exportZip();
-        printOut('generando zip…', 'dim');
-        return;
-
-      case 'theme':
-      case 'tema':
-        if (!arg) { cycleTheme(); printOut('tema: ' + settings.theme, 'ok'); return; }
-        try { setTheme(arg); printOut('tema: ' + settings.theme, 'ok'); } catch (e) { printOut(e.message + ' (usá: ' + THEMES.join(' | ') + ')', 'err'); }
-        return;
-
-      case 'smoke':
-      case 'humo':
-        if (!arg) { cycleSmoke(); printOut('humo: ' + settings.smoke, 'ok'); return; }
-        try { setSmoke(arg); printOut('humo: ' + settings.smoke, 'ok'); } catch (e) { printOut(e.message + ' (usá: ' + SMOKES.join(' | ') + ')', 'err'); }
-        return;
-
-      case 'sound':
-      case 'sonido':
-        if (arg === 'on') { settings.sound = true; persistSettings(); applySettings(); unlockAudio(); beep('ok'); }
-        else if (arg === 'off') { settings.sound = false; persistSettings(); applySettings(); }
-        else if (!arg) toggleSound();
-        else { printOut('uso: sound on|off', 'warn'); return; }
-        printOut('sonido: ' + (settings.sound ? 'on' : 'off'), 'ok');
-        return;
-
-      case 'haptics':
-      case 'vibrar':
-        if (arg === 'on') { settings.haptics = true; persistSettings(); applySettings(); haptic('ok'); }
-        else if (arg === 'off') { settings.haptics = false; persistSettings(); applySettings(); }
-        else if (!arg) toggleHaptics();
-        else { printOut('uso: haptics on|off', 'warn'); return; }
-        printOut('vibración: ' + (settings.haptics === false ? 'off' : 'on'), 'ok');
-        return;
-
-      case 'lock':
-      case 'bloqueo':
-        await toggleLock();
-        printOut('bloqueo: ' + (settings.lock ? 'on' : 'off'), 'ok');
-        return;
-
-      case 'share':
-      case 'compartir':
-        dlgConsole.close();
-        await shareApp();
-        return;
-
-      case 'stats':
-      case 'stat':
-      case 'diag':
-        printOut(statsReport(), '');
-        return;
-
-      case 'wipe':
-      case 'borrar':
-        dlgConsole.close();
-        await wipeAll();
-        return;
-
-      case 'install':
-      case 'instalar':
-        await promptInstall();
-        return;
-
-      case 'update':
-      case 'actualizar':
-        await checkForUpdate(true);
-        return;
-
-      case 'clear':
-      case 'cls':
-        consoleOut.replaceChildren();
-        return;
-
-      case 'exit':
-      case 'quit':
-      case 'q':
-        dlgConsole.close();
-        return;
-
-      default:
-        printOut('comando no encontrado: ' + cmd + '. probá help.', 'err');
+    } catch (err) {
+      console.error(err);
+      setTermStatus('error');
+      const message = err && err.name === 'TypeError' ? explainDownloadError(err) : (err && err.message ? err.message : 'salió mal');
+      printOut('error: ' + message, 'err');
     }
   }
 
@@ -1863,7 +2268,33 @@
       state.cmdIndex = Math.min(state.cmdHistory.length, state.cmdIndex + 1);
       consoleIn.value = state.cmdHistory[state.cmdIndex] || '';
       consoleIn.setSelectionRange(consoleIn.value.length, consoleIn.value.length);
+    } else if (e.key === 'Tab') {
+      const partial = consoleIn.value.trim();
+      if (!partial || partial.indexOf(' ') !== -1) return;
+      const match = COMMANDS.find((c) => c.indexOf(partial) === 0);
+      if (!match) return;
+      e.preventDefault();
+      consoleIn.value = match + ' ';
+    } else if ((e.ctrlKey || e.metaKey) && (e.key || '').toLowerCase() === 'l') {
+      e.preventDefault();
+      consoleOut.replaceChildren();
+      setTermStatus('listo');
     }
+  });
+
+  $('#term-paste').addEventListener('click', () => {
+    pasteIntoConsole().catch(() => printOut('no se pudo pegar.', 'warn'));
+  });
+  $('#term-copy').addEventListener('click', () => {
+    copyConsole().catch(() => toast('no se pudo copiar la salida.', 'err'));
+  });
+  $('#term-files').addEventListener('click', () => {
+    runCommand('files').catch(() => {});
+  });
+  $('#term-clear').addEventListener('click', () => {
+    consoleOut.replaceChildren();
+    setTermStatus('listo');
+    consoleIn.focus();
   });
 
   /* ================================ MENÚ ================================ */
@@ -1892,14 +2323,18 @@
         dlgMenu.close();
         exportZip();
         break;
+      case 'terminal':
+        dlgMenu.close();
+        openConsole();
+        break;
       case 'theme':
         cycleTheme();
         break;
       case 'smoke':
         cycleSmoke();
         break;
-      case 'sound':
-        toggleSound();
+      case 'window':
+        toggleMiniWindow();
         break;
       case 'haptics':
         toggleHaptics();
@@ -2173,7 +2608,7 @@
           body: 'Abrí para revisar: ' + fileNameFor(block),
           schedule: { at: when, allowWhileIdle: true },
           smallIcon: 'ic_stat_codeagenda',
-          iconColor: '#45ffa2',
+          iconColor: '#ffffff',
           extra: { blockId: block.id }
         }]
       });
@@ -2296,12 +2731,9 @@
 
   const bootEl = $('#boot');
   const BOOT_LINES = [
-    ['[ OK ]', 'montando /blocks (localStorage)', 'ok'],
-    ['[ OK ]', 'verificando integridad del índice', 'ok'],
-    ['[ OK ]', 'cargando motor de resaltado', 'ok'],
-    ['[ OK ]', 'humo espeso: ' + settings.smoke, 'ok'],
-    ['[ OK ]', 'interfaz segura lista', 'ok'],
-    ['[ >> ]', 'sin nube. sin telemetría.', 'warn']
+    ['[ok]', 'cargando tus cosas', 'ok'],
+    ['[ok]', 'humo listo', 'ok'],
+    ['[ok]', 'terminal lista', 'ok']
   ];
 
   function finishBoot() {
@@ -2328,6 +2760,7 @@
       }
       const item = BOOT_LINES[i++];
       if (!log) return;
+      // Tres líneas y ya: no queremos tener a nadie esperando el show.
       const line = document.createElement('div');
       line.className = 'boot-line';
       const tag = document.createElement('span');
@@ -2338,9 +2771,9 @@
       line.appendChild(tag);
       line.appendChild(text);
       log.appendChild(line);
-    }, 210);
+    }, 170);
 
-    setTimeout(finishBoot, 3200);
+    setTimeout(finishBoot, 1250);
   }
 
   /* ============================== EVENTOS =============================== */
@@ -2350,22 +2783,11 @@
     $('#btn-empty-new').addEventListener('click', () => { beep('tick'); openEditor(null); });
     $('#btn-empty-import').addEventListener('click', () => fileImport.click());
     $('#btn-empty-clear').addEventListener('click', () => { beep('tick'); clearFilters(); });
+    $('#btn-empty-terminal').addEventListener('click', () => { beep('tick'); openConsole(); });
     $('#btn-console').addEventListener('click', () => { beep('tick'); openConsole(); });
     $('#btn-menu').addEventListener('click', () => { beep('tick'); showSheet(dlgMenu); });
-
-    $('#btn-fullscreen').addEventListener('click', async () => {
-      beep('tick');
-      try {
-        if (!document.fullscreenElement) {
-          if (document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen();
-          else throw new Error('no soportado');
-        } else if (document.exitFullscreen) {
-          await document.exitFullscreen();
-        }
-      } catch (_) {
-        toast('pantalla completa no disponible en este navegador.', 'warn');
-      }
-    });
+    $('#btn-window').addEventListener('click', () => toggleMiniWindow());
+    $('#btn-theme').addEventListener('click', () => toggleTheme());
 
     $('#btn-update').addEventListener('click', () => {
       if (swReg && swReg.waiting) swReg.waiting.postMessage({ type: 'SKIP_WAITING' });
@@ -2449,6 +2871,20 @@
     fTitle.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); fCode.focus(); }
     });
+    const pasteBtn = $('#f-paste');
+    if (pasteBtn) {
+      pasteBtn.addEventListener('click', async () => {
+        const text = await readClipboard();
+        if (!text) { toast('no pude leer el portapapeles.', 'warn'); return; }
+        try {
+          fCode.setRangeText(text, fCode.selectionStart, fCode.selectionEnd, 'end');
+        } catch (_) {
+          fCode.value += text;
+        }
+        fCode.focus();
+        updateEditorCount();
+      });
+    }
     fCode.addEventListener('keydown', (e) => {
       if (e.key === 'Tab' && !e.shiftKey) {
         e.preventDefault();
@@ -2597,13 +3033,10 @@
       if (!anyDialog && !isTyping(e.target)) {
         if (e.key === '/') { e.preventDefault(); searchEl.focus(); }
         else if ((e.key || '').toLowerCase() === 'n') { e.preventDefault(); beep('tick'); openEditor(null); }
+        else if ((e.key || '').toLowerCase() === 'w') { e.preventDefault(); toggleMiniWindow(); }
         else if (e.key === '?') { e.preventDefault(); openConsole('help'); }
       }
     });
-
-    // Sonido: recién en el primer gesto real (política de autoplay).
-    window.addEventListener('pointerdown', unlockAudio, { once: true, passive: true });
-    window.addEventListener('keydown', unlockAudio, { once: true });
 
     // Drag & drop de archivos
     let dragDepth = 0;

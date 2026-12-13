@@ -7,7 +7,7 @@
     "allowMixedContent": false,
     "captureInput": true,
     "webContentsDebuggingEnabled": false,
-    "backgroundColor": "#050a08"
+    "backgroundColor": "#0a0a0a"
   },
   "server": {
     "androidScheme": "https"
@@ -21,11 +21,14 @@
     "StatusBar": {
       "overlaysWebView": false,
       "style": "DARK",
-      "backgroundColor": "#050a08"
+      "backgroundColor": "#0a0a0a"
+    },
+    "CapacitorHttp": {
+      "enabled": true
     },
     "LocalNotifications": {
       "smallIcon": "ic_stat_codeagenda",
-      "iconColor": "#45ffa2"
+      "iconColor": "#ffffff"
     }
   }
 }

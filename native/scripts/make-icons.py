@@ -13,7 +13,7 @@ NATIVE = Path(__file__).resolve().parents[1]
 SRC = ROOT / "icon-512.png"
 RES = NATIVE / "android" / "app" / "src" / "main" / "res"
 
-BG = (5, 10, 8, 255)  # #050a08
+BG = (10, 10, 10, 255)  # #0a0a0a
 
 
 def png_read(path):
@@ -249,7 +249,7 @@ def main():
     (RES / "values" / "ic_launcher_background.xml").write_text(
         '<?xml version="1.0" encoding="utf-8"?>\n'
         '<resources>\n'
-        '    <color name="ic_launcher_background">#050A08</color>\n'
+        '    <color name="ic_launcher_background">#0A0A0A</color>\n'
         '</resources>\n',
         encoding="utf-8",
     )

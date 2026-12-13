@@ -1,15 +1,15 @@
 {
   "id": "./",
-  "name": "CodeAgenda — bloques de código offline",
+  "name": "CodeAgenda — bloques y descargas",
   "short_name": "CodeAgenda",
-  "description": "Agenda local de bloques de código. Sin cuentas, sin nube y sin tracking. Funciona offline.",
+  "description": "Bloques de código y terminal de descargas. Local, offline y sin cuentas.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
   "orientation": "any",
-  "background_color": "#040806",
-  "theme_color": "#050a08",
+  "background_color": "#0a0a0a",
+  "theme_color": "#0a0a0a",
   "lang": "es",
   "dir": "ltr",
   "categories": ["developer", "productivity", "utilities"],
@@ -33,6 +33,15 @@
       "short_name": "Nuevo",
       "description": "Crear un bloque de código",
       "url": "./?action=new",
+      "icons": [
+        { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }
+      ]
+    },
+    {
+      "name": "Terminal de descargas",
+      "short_name": "Terminal",
+      "description": "Bajar archivos con wget",
+      "url": "./?action=terminal",
       "icons": [
         { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }
       ]

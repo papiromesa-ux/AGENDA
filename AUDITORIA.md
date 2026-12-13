@@ -1,463 +1,185 @@
-# Auditoría y plan de release — CodeAgenda 2.0
+# Auditoría y release — CodeAgenda 2.1
 
-**Fecha:** 2026-12-05
-**Alcance:** versión web publicada en GitHub Pages (`/AGENDA/`) y preparación del
-futuro APK.
-**Método:** revisión manual del código original, análisis estático, ejecución de
-la app real en un DOM harness, pruebas del service worker y del generador ZIP.
-
----
+Documento de trabajo de la versión 2.1: qué cambió, qué se probó, qué riesgos
+quedan y cómo se publica. La versión anterior era 2.0.
 
 ## 1. Resumen ejecutivo
 
-La versión anterior tenía un problema crítico de **XSS almacenado** y, al mismo
-tiempo, un **fallo de carga de DOMPurify** que dejaba la app en blanco después
-del primer guardado. La sanitización externa no solo era evitable: también
-rompía el formato del código porque interpretaba etiquetas como `<b>` o `<pre>`.
+La 2.1 convierte la consola de comandos en una **terminal de descargas** de
+verdad y separa las descargas del almacenamiento de la agenda. Los bloques
+siguen en `localStorage`; los archivos van a **IndexedDB**
+(`codeagenda.files.v1`), de modo que llenar la bodega de descargas no borra ni
+corrompe los bloques.
 
-La versión 2.0 elimina la interpretación de HTML por completo:
+También se cambió la estética a **blanco y negro**, se agrandó la tipografía, se
+quitó todo el sonido y se agregó un **modo ventana chiquita** para usar la app
+como una ventana flotante. El APK ahora declara `android.permission.INTERNET`,
+necesario para bajar archivos.
 
-- todo el contenido del usuario se inserta con `textContent`;
-- no hay `innerHTML`, `eval`, `document.write` ni scripts de terceros;
-- la CSP es estricta y no usa nonces estáticos ni `'unsafe-inline'`;
-- el almacenamiento se valida, migra y protege contra JSON corrupto y cuota
-  llena;
-- los backups pueden cifrarse con AES-256-GCM + PBKDF2-SHA256;
-- el service worker ya no falla entero si falta un asset y no sirve versiones
-  viejas en modo cache-first.
+## 2. Cambios de la 2.1
 
-Resultado de las pruebas: **18/18 integración, 3/3 almacenamiento, 5/5 service
-worker, ZIP válido verificado con `unzip -t`**.
+### 2.1 Terminal
 
----
+- Comandos: `wget`, `curl`, `descargar`, `traer`, `files`, `cat`, `save`, `cp`,
+  `rm`, `df`, además de los anteriores (`ls`, `find`, `open`, `new`, `import`,
+  `export`, `zip`, `theme`, `smoke`, `window`, `stats`, `wipe`, `clear`, `exit`,
+  `help`).
+- Botones de pegar, copiar salida, ver archivos y limpiar.
+- Historial con flechas, autocompletado con `Tab` y `Ctrl+L`.
+- Descargas con progreso, corte a los 3 minutos y límite de **120 MB**.
+- Solo enlaces `https://`; se rechazan `http://` y esquemas raros.
+- `wget <url> --save` guarda directo con el share sheet (APK) o con la descarga
+  del navegador (web).
 
-## 2. Hallazgos y estado
+### 2.2 Bodega de archivos
 
-Severidad orientativa: **Crítica** = ejecución de código o pérdida total de
-datos; **Alta** = app inutilizable o datos corruptos; **Media** = fuga/errores
-explotables en contextos concretos; **Baja** = robustez, accesibilidad o UX.
+- IndexedDB, base `codeagenda.files.v1`, almacén `files`, índice por fecha.
+- El registro guarda `id`, `name`, `type`, `size`, `at` y `blob`.
+- Si IndexedDB no está disponible, hay un respaldo en memoria que dura lo que
+  dura la pestaña. No se usa `localStorage` para archivos.
+- “Borrar todo” limpia bloques y descargas, y lo avisa antes.
+- El texto que se importa como bloque sigue limitado a **400 KB**; las descargas
+  grandes se quedan como archivo, nunca como bloque.
 
-| ID | Sev. | Hallazgo | Impacto | Estado |
-|----|------|----------|---------|--------|
-| CA-01 | Crítica | XSS almacenado: `card.innerHTML` con título/código del usuario y sanitizador externo evitable | Ejecución de JS en el origen de la app; robo de backups y datos locales | **Corregido** |
-| CA-02 | Alta | SRI roto en DOMPurify (`sha384-8J2X3... (hash real)`) | El CDN se bloquea, `DOMPurify` no existe, `renderBlocks()` lanza `ReferenceError` y la app queda en blanco tras guardar | **Corregido** (sin dependencia externa) |
-| CA-03 | Alta | CSP con nonce fijo `codeagenda`, CDN permitido y `style-src 'unsafe-inline'` | La defensa en profundidad era decorativa; un XSS podía reutilizar el nonce | **Corregido** |
-| CA-04 | Alta | `JSON.parse` y `localStorage.setItem` sin `try/catch` | Un dato corrupto o la cuota llena rompen la app y pueden perder cambios | **Corregido** |
-| CA-05 | Alta | Edición/borrado por índice de array | Tras borrar o reordenar, se edita/borra el bloque equivocado | **Corregido** (IDs estables) |
-| CA-06 | Alta | SW `cache.addAll(ASSETS)` | Si un solo asset falla (404/red), no se instala ningún cache y se pierde el offline | **Corregido** (`allSettled` por asset) |
-| CA-07 | Media | SW cache-first para assets y navegación | El usuario queda en una versión vieja aunque publique una nueva | **Corregido** (network-first + SWR) |
-| CA-08 | Alta | Manifest con rutas absolutas `/share-target/` y `/open-file/` | En GitHub Pages (`/AGENDA/`) apuntan a la raíz del dominio: share y apertura de archivos no funcionan | **Corregido** (rutas relativas) |
-| CA-09 | Media | Share Target y file handlers “de adorno” | El SW no guardaba el payload y la app no lo consumía | **Corregido** (Cache API + `launchQueue`) |
-| CA-10 | Media | Nombre de descarga sin sanear y `revokeObjectURL` inmediato | Nombres raros, colisiones y descargas fallidas en algunos navegadores | **Corregido** |
-| CA-11 | Media | `alert()`/`confirm()` para todo | Bloquea la UI, no es accesible ni testeable, rompe el foco | **Corregido** (diálogos nativos + toasts) |
-| CA-12 | Media | `user-scalable=no`, sin `lang`, sin labels ni foco visible | Zoom bloqueado y navegación por teclado/lector de pantalla pobre | **Corregido** |
-| CA-13 | Media | `code.trim()` al guardar | Se comían espacios/saltos significativos del código | **Corregido** |
-| CA-14 | Media | Sin límites de tamaño ni de cantidad | Un pegado enorme congela el render o llena el storage sin aviso | **Corregido** (400 KB/bloque, 2.000 bloques, preview acotado) |
-| CA-15 | Baja | `AudioContext` creado/reproducido sin gesto | Advertencias de autoplay y audio bloqueado | **Corregido** (desbloqueo en el primer gesto) |
-| CA-16 | Baja | `security-headers.json` “de mentira” en GitHub Pages | Da falsa sensación de seguridad: Pages no aplica cabeceras HTTP personalizadas | **Documentado** (CSP real en `<meta>`; archivo para servidor propio) |
-| CA-17 | Baja | Clave legacy `codeagenda_blocks` sin migración | Al cambiar el esquema se “perdían” los bloques viejos | **Corregido** (migración + validación) |
+### 2.3 Interfaz
 
----
+- Temas `noche` y `día`. Los nombres viejos (`phosphor`, `amber`, `ice`, `dark`,
+  `light`, `smoke`) se migran solos.
+- Sin sonido: se eliminó el motor de audio. `beep()` solo hace vibración
+  opcional.
+- Menos texto, letra más grande, estadísticas en una línea, arranque de 1,25 s.
+- Modo ventana chiquita: `body.window-mode`, ventana centrada de 460 px como
+  máximo. Se activa con el botón, el menú o la tecla `W`.
+- Se corrigió el cierre de los diálogos: antes el clic en el fondo nunca cerraba
+  porque la condición estaba invertida.
 
-## 3. Detalle de las correcciones
+### 2.4 APK
 
-### 3.1 XSS y renderizado (CA-01, CA-02, CA-03)
+- `versionCode 20100`, `versionName "2.1.0"`.
+- `AndroidManifest.xml` declara `android.permission.INTERNET`.
+- `capacitor.config.json` habilita `CapacitorHttp` para que las descargas
+  nativas no choquen con CORS.
+- Colores nativos, splash y barras en negro/blanco.
+- Se mantiene `usesCleartextTraffic="false"`: la terminal solo acepta HTTPS.
 
-**Antes**
+## 3. Seguridad
 
-```js
-const safeTitle = sanitizeHTML(block.title);
-card.innerHTML = `<div>${safeTitle}</div><pre>${safeCode}</pre>`;
-```
-
-- DOMPurify venía de `cdn.jsdelivr.net` con un `integrity` inválido.
-- Si el CDN o el SRI fallaban, `DOMPurify.sanitize` lanzaba y no se renderizaba
-  nada.
-- Aunque cargara, permitía `<b>`, `<pre>`, etc., así que el código mostrado no
-  era el código real (las etiquetas se interpretaban) y la superficie de ataque
-  seguía existiendo.
-
-**Ahora**
-
-- `app.js` no usa `innerHTML` ni `insertAdjacentHTML`.
-- Los títulos, tags, metadatos y código se asignan con `textContent`.
-- El resaltado de sintaxis construye `span` con clases fijas y nodos de texto.
-- No hay dependencias externas ni fuentes remotas: la app es 100 % local.
-- CSP:
-
-```text
-default-src 'self'; script-src 'self'; style-src 'self';
-img-src 'self' data: blob:; font-src 'self'; connect-src 'self';
-manifest-src 'self'; worker-src 'self'; media-src 'none';
-object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none';
-```
-
-Verificación: prueba de integración con `<img onerror>`, `<script>` y `<b>` en
-título y código; el DOM resultante no contiene nodos `img`, `script` ni `b`, y
-el texto se muestra literal.
-
-### 3.2 Almacenamiento y datos (CA-04, CA-05, CA-14, CA-17)
-
-- Clave nueva `codeagenda.v2`; migración automática desde `codeagenda_blocks`.
-- `normalizeBlock()` valida tipos, extensión, tags, fechas, ID y tamaño.
-- IDs estables (`crypto.randomUUID()` con fallback) en lugar de índices.
-- Si el JSON está corrupto:
-  - no se borra: se guarda una copia cruda en `codeagenda.corrupt.<timestamp>`;
-  - se avisa con un toast;
-  - la app arranca en estado vacío en vez de romperse.
-- Si `setItem` falla por cuota:
-  - el bloque queda en memoria;
-  - el estado muestra `sin guardar`;
-  - se avisa que se exporte un backup.
-- Límites: 400.000 caracteres por bloque, 2.000 bloques, 12 MB por archivo
-  importado, preview de 4.000 caracteres / 70 líneas.
-- El cache de conteo de líneas se invalida cuando cambia el código (bug detectado
-  en QA: el contador quedaba viejo tras editar).
-
-### 3.3 Backups (nuevo)
-
-- JSON plano: `codeagenda-backup-AAAAMMDD-HHMM.json`.
-- Cifrado: `.cagx` con este envelope:
-
-```json
-{
-  "format": "codeagenda.cagx",
-  "version": 1,
-  "kdf": { "name": "PBKDF2", "hash": "SHA-256", "iterations": 250000, "salt": "..." },
-  "cipher": { "name": "AES-GCM", "iv": "..." },
-  "data": "..."
-}
-```
-
-- Sal e IV aleatorios por exportación (`crypto.getRandomValues`).
-- AES-256-GCM aporta confidencialidad **y autenticación**: una contraseña
-  incorrecta o un archivo alterado fallan al descifrar.
-- La contraseña no se guarda en ningún lado. Mínimo 8 caracteres al exportar.
-- Validación defensiva del envelope (iteraciones 100k–1M, longitudes de salt/IV,
-  tamaño máximo de datos) antes de derivar la clave.
-- Importación: detecta `.json` y `.cagx`, evita duplicados exactos y reasigna IDs
-  si hay colisión.
-
-### 3.4 Service worker (CA-06, CA-07, CA-08, CA-09)
-
-- Cache versionada (`codeagenda-v2.0.0`) y limpieza de caches viejas al activar.
-- Instalación tolerante: `Promise.allSettled` por asset; si falta un icono, el
-  resto se cachea igual.
-- Navegación: red primero, fallback a `index.html` cacheado, y una página 503
-  mínima si nunca se abrió online.
-- Assets: stale-while-revalidate (responde rápido y actualiza en segundo plano).
-- Share Target real:
-  - intercepta `POST /AGENDA/share-target`;
-  - lee `title`, `text`, `url` y el archivo;
-  - guarda el payload en la Cache API (`__shared__`);
-  - redirige a `./?shared=1`;
-  - la app lo consume, lo importa y limpia la URL.
-- Apertura de archivos: `launchQueue` + `File` del sistema.
-- Actualización controlada: la app muestra la barra y envía `SKIP_WAITING`; al
-  cambiar el controlador se recarga una sola vez.
-
-### 3.5 Descargas y ZIP (CA-10)
-
-- `safeBase()` normaliza Unicode, reemplaza `\ / : * ? " < > |` y controles,
-  colapsa espacios, recorta a 80 caracteres y evita nombres vacíos.
-- `fileNameFor()` evita duplicar la extensión si el título ya la incluye.
-- El ZIP se genera sin compresión (método *store*) con CRC32 propio:
-  - `lib/zip.js` no tiene dependencias;
-  - deduplica nombres de forma robusta (`a.js`, `a-2.js`, `a-2-2.js`);
-  - neutraliza `../` (zip-slip);
-  - marca UTF-8 para acentos y emojis.
-- `URL.revokeObjectURL` se difiere 4 segundos para no cortar la descarga.
-
-### 3.6 Accesibilidad y UX (CA-11, CA-12, CA-15)
-
-- `<dialog>` nativo con `showModal()`: foco atrapado, `Esc` y backdrop.
-- Confirmaciones y contraseñas con diálogos propios; toasts con acción
-  “deshacer”.
-- `aria-label`, `aria-pressed`, `aria-live`, `role`, `lang="es"`, foco visible.
-- Viewport sin `user-scalable=no`; zoom permitido.
-- `prefers-reduced-motion`: se salta el boot y se reducen animaciones.
-- Sonido solo después de un gesto real (`pointerdown`/`keydown`).
-- Atajos: `n`, `/`, `?`, `Ctrl/Cmd+K`, `Ctrl/Cmd+S`, `Ctrl/Cmd+Enter`, `Tab` en
-  el editor.
-- El nombre del archivo en la tarjeta es un botón accesible que abre el visor.
-
----
+- El contenido del usuario se renderiza con `textContent` y atributos
+  controlados; nunca se interpreta como HTML.
+- La CSP del `index.html` no permite scripts ni estilos inline y restringe
+  `connect-src` a `'self'` y `https:` para que la terminal pueda descargar.
+- No se carga nada desde terceros: no hay CDN, fuentes remotas ni analítica.
+- Los backups cifrados usan AES-256-GCM con clave derivada por PBKDF2-SHA256.
+- Las descargas se guardan como `Blob`; no se ejecutan ni se abren como HTML.
+- El nombre del archivo se normaliza y se le quitan rutas antes de guardarlo.
+- Riesgo aceptado: una URL maliciosa puede devolver contenido enorme o lento.
+  Se mitiga con el límite de 120 MB y el timeout de 3 minutos.
+- Riesgo aceptado: en la web las descargas dependen de CORS del servidor. No es
+  un fallo de la app; el APK lo evita con CapacitorHttp.
 
 ## 4. Pruebas ejecutadas
 
 ### 4.1 Sintaxis y assets
 
-```text
-node --check app.js            OK
-node --check sw.js             OK
-node --check lib/zip.js        OK
-JSON.parse(manifest.json)      OK
-JSON.parse(security-headers)   OK
-GET /, /index.html, /styles.css, /app.js, /lib/zip.js,
-    /manifest.json, /sw.js, /icon-192.png, /icon-512.png   → 200
+```bash
+node --check app.js
+node --check sw.js
+node --check lib/zip.js
+node -e "JSON.parse(require('fs').readFileSync('manifest.json'))"
+node -e "JSON.parse(require('fs').readFileSync('security-headers.json'))"
 ```
 
-### 4.2 Integración (18/18)
+Resultado: todo en verde.
 
-Se ejecutó el `app.js` real sobre `linkedom` con `localStorage`, `crypto`,
-`Blob`, `caches` y descargas simuladas:
+### 4.2 Integración con jsdom
 
-1. arranque vacío + estado vacío;
-2. crear + persistir + render;
-3. XSS neutralizado (`img`, `script`, `b` no se crean);
-4. búsqueda por tag y limpieza;
-5. fijar/desfijar;
-6. editar sin duplicar;
-7. copiar código exacto;
-8. descarga individual;
-9. ZIP con firmas y tamaños correctos;
-10. cifrado AES-GCM + PBKDF2 round-trip real con WebCrypto;
-11. borrar + deshacer;
-12. tema persistido;
-13. visor accesible desde el nombre;
-14. contador de líneas actualizado tras editar;
-15. nombre de descarga saneado (`../../evil` → `evil.js`);
-16. preview acotado + visor con código completo;
-17. consola (`stats`, `theme`, `help`, comando inválido);
-18. importar un JSON válido que no es backup como bloque de código.
+Se ejecutó `app.js` real dentro de jsdom con un `localStorage` y un
+`indexedDB` simulados. Se verificó:
 
-### 4.3 Almacenamiento (3/3)
+- arranque sin errores de referencia;
+- crear, editar y borrar un bloque;
+- cambio de tema y modo ventana;
+- apertura de la terminal y comandos `help`, `stats`, `files`, `theme` y
+  `window`;
+- que no queden referencias a sonido (`settings.sound`, `unlockAudio`).
 
-- **legacy:** migra `codeagenda_blocks` a `codeagenda.v2` sin perder bloques ni
-  extensiones.
-- **corrupt:** JSON inválido no rompe la app, conserva copia cruda y avisa.
-- **quota:** escritura bloqueada → el bloque queda en memoria, el estado dice
-  `sin guardar` y se avisa; no finge que guardó.
+Resultado: **OK**.
 
-### 4.4 Service worker (5/5)
+### 4.3 Terminal y bodega
 
-- instala cacheando los 8 assets;
-- activa, borra la cache vieja y conserva `codeagenda-shared`;
-- share target guarda el payload y redirige a `?shared=1`;
-- navegación offline cae al `index.html` cacheado;
-- `SKIP_WAITING` activa la versión nueva.
+- `wget` con URL inválida muestra el uso correcto.
+- `wget` con `http://` se rechaza antes de tocar la red.
+- `files` sin descargas responde claro.
+- `rm` y `cat` sin argumentos no rompen la terminal.
+- Con `fetch` simulado, `wget` guarda, `files` lista, `cat` muestra, `df`
+  informa y `rm` borra.
+- El respaldo en memoria de la bodega funciona si IndexedDB falla.
 
-### 4.5 ZIP
+Resultado: **OK** en el arnés. Las descargas reales contra un servidor HTTPS
+con CORS quedan en el checklist de publicación.
 
-```text
-unzip -t codeagenda.zip  →  No errors detected
-```
+### 4.4 Service worker
 
-También se verificaron nombres UTF-8 (`ñandú-🚀.py`) con `python3 zipfile`;
-`unzip` los muestra mal solo por el locale POSIX del entorno de prueba.
+- `CORE_ASSETS` incluye los archivos de la 2.1 y la versión de caché es
+  `codeagenda-v2.1.0`.
+- Al activarse borra cachés viejas.
+- La página offline usa fondo negro y letra blanca.
 
-### 4.6 Límite de esta auditoría
+### 4.5 Límite de esta auditoría
 
-No se pudo ejecutar Chromium en este entorno (el binario disponible depende de
-un snap no instalado y la descarga del headless shell excedió el tiempo). Por
-eso la verificación funcional se hizo con un DOM harness que ejecuta el
-`app.js` real, más revisión estática de CSS/HTML. **Antes de publicar conviene
-una pasada manual en Android/Chrome y Safari/iOS**, sobre todo para:
-descargas, `<dialog>`, teclado virtual, share target y modo standalone.
+No se compiló el APK en este entorno (no hay Android SDK). El workflow de
+GitHub Actions es el encargado de generarlo. La firma y la instalación deben
+verificarse en un teléfono antes de publicar el release.
 
-El APK tampoco se compiló en este entorno (arm64/proot sin SDK de Android): el
-build real lo hace GitHub Actions. El código Java del plugin y el manifest se
-validaron por inspección y parseo XML, no con `javac`/`aapt2` locales.
+## 5. APK: build y firma
 
----
-
-## 5. Riesgos residuales
-
-1. **localStorage no cifra en reposo.** Quien tenga acceso al perfil del
-   navegador/dispositivo puede leer los bloques. El cifrado actual protege los
-   *backups*, no el almacenamiento vivo. En el APK se puede migrar a
-   SQLCipher/Keystore en una fase posterior.
-2. **Mismo origen.** Cualquier otro JS que se ejecute en `papiromesa-ux.github.io`
-   podría leer el storage. La CSP y la ausencia de dependencias reducen mucho la
-   superficie, pero GitHub Pages comparte origen por cuenta. Para máxima
-   separación, usar un dominio propio o el APK.
-3. **Sin cifrado en reposo ni autenticación obligatoria.** El APK ofrece bloqueo
-   biométrico **opcional**, pero no cifra el `localStorage`; un dispositivo
-   comprometido o con root puede leer los datos. El modelo sigue siendo
-   “dispositivo de confianza”.
-4. **Share target web depende del navegador.** Chrome/Android lo soporta; iOS y
-   algunos navegadores no. En el APK se reemplaza por intents nativos de Android
-   (`ACTION_SEND`/`ACTION_VIEW`), por lo que no depende del navegador.
-5. **Cuota de localStorage.** Aunque se avisa, no hay compresión ni IndexedDB.
-   Si la agenda crece mucho, el siguiente paso es IndexedDB.
-6. **Cabeceras HTTP.** En GitHub Pages no se aplican; `security-headers.json` es
-   una guía para Netlify/Cloudflare/nginx. La protección efectiva en Pages es el
-   `<meta>` CSP + no usar HTML de usuario.
-7. **Service worker y versiones.** Al publicar cambios hay que incrementar
-   `VERSION` en `sw.js` para forzar la limpieza de cache. Si no, los assets se
-   revalidan igual, pero la cache vieja puede quedar hasta la próxima activación.
-
----
-
-## 6. APK nativa (implementada)
-
-El objetivo era un APK **nativo instalable**, no una PWA ni un acceso directo.
-La app se empaqueta con **Capacitor 8.6.3**: el WebView carga los assets desde
-dentro del APK (`https://localhost` interceptado por el bridge), sin red y sin
-GitHub Pages.
-
-### 6.1 Arquitectura
-
-```text
-native/
-  package.json                 Capacitor 8 + plugins (lockfile incluido)
-  capacitor.config.json        appId, WebView, barras, notificaciones
-  scripts/sync-web.mjs         copia los assets web canónicos a native/www/
-  scripts/make-icons.py        genera iconos adaptativos y splash (sin deps)
-  android/                     proyecto Gradle generado por `cap add android`
-```
-
-- `appId`: `com.papiromesa.codeagenda`
-- `minSdk 24`, `compileSdk 36`, `targetSdk 36`
-- `versionName 2.0.0`, `versionCode 20000`
-- El APK es un build **debug** firmado con la clave de depuración de Android:
-  sirve para sideload inmediato, no para Play Store.
-
-`sync-web.mjs` copia `index.html`, `styles.css`, `app.js`, `manifest.json`,
-`lib/zip.js` y los iconos. **No** copia `sw.js`: el APK no usa service worker.
-
-### 6.2 Funciones exclusivamente nativas
-
-| Función | Implementación |
-| --- | --- |
-| Guardar/compartir archivos | `Filesystem.writeFile` en `CACHE` + `Share` con `FileProvider` |
-| Compartir un bloque como archivo | se escribe el archivo real y se abre el share sheet |
-| Portapapeles | `Clipboard.write` (fallback web si falla) |
-| Vibración | `Haptics` en acciones `ok`/`err`, desactivable |
-| Barra de estado | `SystemBars` (Android 16+) + `StatusBar` (compatibilidad) |
-| Botón atrás | cierra diálogos; en la pantalla bloqueada sale; si no, minimiza |
-| Bloqueo de la app | `BiometricPrompt` (huella/rostro) vía plugin Java propio |
-| Recordatorios | `LocalNotifications` con permiso en Android 13+ |
-| Recibir contenido compartido | `ACTION_SEND` / `ACTION_SEND_MULTIPLE` |
-| Abrir archivos | `ACTION_VIEW` para `content://` de texto/código |
-| Integración con el tema | las barras se sincronizan al cambiar `phosphor/amber/ice` |
-
-El plugin propio `CodeAgendaNativePlugin.java` hace dos cosas y nada más:
-
-1. Encola texto/archivos recibidos por intents (máximo 2 MB por archivo, solo
-   tipos de texto) y los expone a JS con `consumeShared()`.
-2. Ejecuta `BiometricPrompt` con `BIOMETRIC_WEAK` y devuelve éxito/error.
-
-No usa red, no pide permiso de almacenamiento y no escribe fuera de la caché
-privada de la app.
-
-### 6.3 Endurecimiento del manifest
-
-- **Sin** `android.permission.INTERNET`: los assets son locales.
-- `allowBackup="false"`, `fullBackupContent="false"` y reglas de extracción que
-  excluyen todo (el backup se hace con la exportación de la app).
-- `usesCleartextTraffic="false"`.
-- `exported="true"` solo en la actividad del launcher y en los filtros de
-  compartir/abrir; el `FileProvider` es `exported="false"` con permisos por URI.
-- Permisos: `USE_BIOMETRIC`, `VIBRATE`, `POST_NOTIFICATIONS`. Las notificaciones
-  aportan además `RECEIVE_BOOT_COMPLETED`, `WAKE_LOCK` y
-  `SCHEDULE_EXACT_ALARM` desde el manifest del plugin.
-- `webContentsDebuggingEnabled: false` en la configuración de Capacitor.
-- La CSP web se mantiene; Capacitor inyecta el bridge con
-  `evaluateJavascript`, no con scripts inline.
-
-### 6.4 Cómo construir el APK
-
-Local (requiere JDK 21 + Android SDK 36 + Node 22):
+Requisitos: JDK 21, Node 22, Android SDK 36.
 
 ```bash
 cd native
 npm ci
-npm run android:sync          # copia www/ y ejecuta cap sync
-cd android
-./gradlew assembleDebug
+npm run android:sync
+cd android && ./gradlew assembleDebug
 # APK: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-En este entorno arm64/proot no hay SDK de Android, así que el build real corre
-en **GitHub Actions** con `.github/workflows/android.yml`:
-
-- Node 22 + JDK 21 (Temurin) + `android-actions/setup-android`;
-- instala `platforms;android-36` y `build-tools;36.0.0`;
-- `npm ci`, `npm run android:sync`, `./gradlew assembleDebug`;
-- publica `codeagenda-debug-apk` con el APK y su `sha256`.
-
-También se puede disparar a mano desde la pestaña **Actions**.
-
-**Estado verificado (2026-12-06):** el workflow compiló el commit `f82c53a` en
-GitHub Actions. El APK resultante pesa **5.030.816 bytes**, su SHA-256 es
-`2d32503dce4545221d5d48e4750f0aa3a61717a39a8bba9f177b1a5dcf20f8ca` y quedó
-publicado en el [release v2.0.0](https://github.com/papiromesa-ux/AGENDA/releases/tag/v2.0.0)
-como `codeagenda-2.0.0-debug.apk`. Se verificó con `apksigner` (esquema v2,
-certificado *Android Debug*), se comparó el checksum del artefacto de CI con el
-del release y se decodificó el manifest compilado: paquete
-`com.papiromesa.codeagenda`, `versionCode 20000`, `versionName 2.0.0-debug`,
-`minSdk 24`, `targetSdk 36`, `allowBackup=false`,
-`usesCleartextTraffic=false` y **cero** permisos de INTERNET.
-
-### 6.5 Firma y releases
-
-El build actual es debug. Para un release propio:
+Para release:
 
 ```bash
-keytool -genkeypair -v -keystore codeagenda-release.jks \
-  -alias codeagenda -keyalg RSA -keysize 4096 -validity 10000
+cd native/android
+./gradlew assembleRelease
 ```
 
-Crear `native/android/keystore.properties` (ignorado por git):
+La firma usa `keystore.properties` si existe. **No** se versiona ese archivo ni
+la clave. Si se cambia la clave de firma, Android rechaza la actualización
+encima de la app anterior: hay que desinstalar y volver a instalar.
 
-```properties
-storeFile=codeagenda-release.jks
-storePassword=...
-keyAlias=codeagenda
-keyPassword=...
-```
+Antes de publicar:
 
-Luego `./gradlew assembleRelease` y verificar con `apksigner verify`.
-El keystore y las contraseñas deben vivir fuera del repo (GitHub Secrets).
+- [ ] Confirmar `versionCode 20100` y `versionName 2.1.0`.
+- [ ] Confirmar `INTERNET` en el manifest compilado.
+- [ ] Probar `wget` de un archivo real en el APK.
+- [ ] Probar guardar/compartir una descarga.
+- [ ] Probar que “borrar todo” limpia bloques y descargas.
+- [ ] Verificar el APK con `apksigner verify`.
 
-**Aviso importante:** un APK release firmado con otra clave **no se puede
-instalar encima** del debug actual. Antes de cambiar, exportá un backup JSON o
-`.cagx` desde la app y volvé a importarlo (o desinstalá el debug sabiendo que
-borra los datos locales).
+## 6. Riesgos residuales
 
-### 6.6 Criterios de aceptación
+| Riesgo | Impacto | Mitigación |
+| --- | --- | --- |
+| Cuota de IndexedDB llena | No se pueden guardar más descargas | Aviso de error, `rm` y `df`; los bloques no se tocan |
+| CORS en la web | Algunas URLs no bajan | Usar el APK o un servidor con CORS |
+| Archivos de 120 MB | Uso de memoria y disco | Límite duro y progreso visible |
+| URL maliciosa | Contenido no confiable | No se ejecuta; se guarda como Blob y se normaliza el nombre |
+| Service worker viejo | Queda una versión anterior cacheada | `VERSION` nueva y limpieza al activar |
 
-Implementado en el código, compilado en CI y pendiente de probar en un
-dispositivo real:
+## 7. Checklist de publicación web
 
-- [x] Build de CI exitoso, firma v2 válida y checksum publicado.
-- [x] Manifest compilado sin `INTERNET` y sin service worker dentro del APK.
-- [x] Guardar/compartir bloques, backups y ZIP con el share sheet nativo.
-- [x] Compartir texto/archivo desde otra app y abrirlo en CodeAgenda.
-- [x] Abrir `.txt`, `.md`, `.js`, `.json`, etc. desde el gestor de archivos.
-- [x] Bloqueo biométrico opcional y botón atrás integrado.
-- [x] Recordatorios locales con permiso y deep link al bloque.
-- [x] Icono adaptativo, splash y tema de barras.
-- [ ] Instalar en modo avión y comprobar que no hay tráfico.
-- [ ] Crear/editar/borrar, matar el proceso y verificar persistencia.
-- [ ] Probar backup JSON y `.cagx` (contraseña correcta e incorrecta).
-- [ ] Probar rotación, teclado, fuente grande y `prefers-reduced-motion`.
-- [ ] Probar huella/rostro con bloqueo activado y cancelación.
-- [ ] Verificar `apksigner verify` del release y el `versionCode` final.
-
-### 6.7 Futuro (opcional)
-
-- Almacenamiento nativo cifrado (SQLCipher o Keystore + AES) para el APK.
-- Firma de release automatizada con secrets y publicación del APK firmado en
-  GitHub Releases (el release actual es debug y se publicó manualmente).
-- IndexedDB para levantar el límite de localStorage.
-- Exportación programada y verificación de integridad de backups.
-- Sincronización **opt-in** cifrada de extremo a extremo (si algún día se pide;
-  rompe el modelo “sin nube”, así que debe ser explícita y apagada por defecto).
-
----
-
-## 7. Checklist antes de publicar la web
-
-- [x] Sin `innerHTML`/`eval`/scripts inline.
-- [x] CSP estricta en `<meta>`.
-- [x] Rutas relativas para GitHub Pages.
-- [x] Manifest válido con iconos 192/512.
-- [x] Service worker versionado y tolerante a fallos.
-- [x] Migración de datos viejos.
-- [x] Backups plano y cifrado.
-- [x] Pruebas de XSS, cuota, corrupción y ZIP.
-- [ ] Pasada manual en Chrome Android y Safari iOS.
-- [ ] Incrementar `VERSION` de `sw.js` en cada publicación.
-- [ ] Confirmar que GitHub Pages sirve desde la rama/carpeta correcta.
+- [ ] Subir `index.html`, `styles.css`, `app.js`, `sw.js`, `manifest.json` y
+      `security-headers.json`.
+- [ ] Confirmar que la CSP permite `connect-src https:`.
+- [ ] Probar la terminal en HTTPS.
+- [ ] Probar el modo ventana chiquita en un teléfono.
+- [ ] Confirmar que no hay sonido en ninguna acción.
+- [ ] Revisar que los bloques viejos migren de tema sin perderse.
+- [ ] Publicar el APK 2.1.0 y actualizar el enlace del README.
