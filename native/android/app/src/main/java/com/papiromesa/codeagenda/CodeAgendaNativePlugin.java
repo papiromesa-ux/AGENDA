@@ -69,6 +69,29 @@ public class CodeAgendaNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void openUrl(PluginCall call) {
+        final String url = call.getString("url");
+        if (url == null || !url.startsWith("https://")) {
+            call.reject("URL inválida");
+            return;
+        }
+        if (getActivity() == null) {
+            call.reject("La app todavía no está lista.");
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getActivity().startActivity(intent);
+                call.resolve();
+            } catch (Exception err) {
+                call.reject(err.getMessage() != null ? err.getMessage() : "No pude abrir el navegador.");
+            }
+        });
+    }
+
+    @PluginMethod
     public void biometricAvailable(PluginCall call) {
         BiometricManager manager = BiometricManager.from(getContext());
         int result = manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK);

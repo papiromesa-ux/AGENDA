@@ -20,6 +20,9 @@ sin telemetría. Estética de humo en blanco y negro, letra grande y cero ruido.
   `ventana`, desde el menú o con la tecla `W`.
 - **Solo blanco y negro**: temas `noche` y `día`, humo suave, sin scanlines, sin
   neón y sin sonidos. La vibración sigue siendo opcional.
+- **Aviso de actualización en el APK**: consulta `version.json` y muestra un
+  panel cuando hay un release nuevo. La 2.0.0 no lo tiene; hay que actualizar
+  una vez a mano.
 - Texto más grande, menos mayúsculas y menos adornos. La pantalla de arranque
   dura un segundo y medio.
 - Colores nativos, splash y barras del sistema en gris/negro. El APK ahora pide
@@ -80,21 +83,40 @@ agrega lo que la web no puede:
 - recordatorios locales y vibración;
 - barras del sistema sincronizadas con el tema.
 
-El último APK publicado es el de la versión 2.0.0:
-[release v2.0.0](https://github.com/papiromesa-ux/AGENDA/releases/tag/v2.0.0).
-El APK 2.1.0 se genera con el workflow de GitHub Actions (artifact
-`codeagenda-debug-apk`) o localmente con JDK 21, Node 22 y Android SDK 36:
+**Descarga directa:**
+[codeagenda-2.1.0.apk](https://github.com/papiromesa-ux/AGENDA/releases/download/v2.1.0/codeagenda-2.1.0.apk)
+· [release v2.1.0](https://github.com/papiromesa-ux/AGENDA/releases/tag/v2.1.0)
+
+El APK se genera con el workflow de GitHub Actions al empujar un tag `v*`, o
+localmente con JDK 21, Node 22 y Android SDK 36:
 
 ```bash
 cd native
 npm ci
 npm run android:sync
 cd android && ./gradlew assembleDebug
-# APK: app/build/outputs/apk/debug/app-debug.apk
+# APK de prueba: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-La firma de release y el aviso sobre cambiar de clave están en
-[`AUDITORIA.md`](AUDITORIA.md), sección 5.
+Para un release firmado hace falta el keystore en los secretos
+`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` y
+`ANDROID_KEY_PASSWORD`. Los detalles están en [`AUDITORIA.md`](AUDITORIA.md),
+sección 5.
+
+## Actualizaciones del APK
+
+Desde la 2.1.0, la app consulta
+[`version.json`](https://papiromesa-ux.github.io/AGENDA/version.json) al arrancar
+y cada 6 horas. Si hay una versión más nueva, muestra un panel con las notas y
+un botón para bajar el APK.
+
+La **2.0.0 no trae ese chequeo**, así que las instalaciones viejas no se pueden
+avisar solas: hay que instalar la 2.1.0 una vez a mano. Como la 2.0.0 se firmó
+con una clave de depuración distinta, Android puede pedir desinstalarla antes.
+Exportá un backup desde el menú de la 2.0.0, desinstalá e instalá la 2.1.0. De
+ahí en adelante las actualizaciones usan la misma clave de release. Si habías
+instalado el artifact `codeagenda-debug-apk` de Actions, también hay que
+desinstalarlo una vez: ese APK de prueba usó la clave debug del runner.
 
 ## Desarrollo local
 
@@ -118,10 +140,12 @@ styles.css            sistema visual (temas, humo, ventana chiquita)
 app.js                estado, bodega IndexedDB, terminal, UI y backups
 lib/zip.js            generador ZIP sin dependencias (store + CRC32)
 manifest.json         PWA, share target y file handlers
+version.json          última versión disponible para el aviso del APK
 sw.js                 service worker (precache, SWR, share target)
 security-headers.json cabeceras recomendadas para un servidor real
 native/               proyecto Capacitor + Android para el APK
-.github/workflows/    build del APK debug en GitHub Actions
+.github/workflows/    build y release del APK en GitHub Actions
+RELEASE_NOTES.md      notas que se publican con cada tag
 AUDITORIA.md          auditoría, pruebas y build del APK
 ```
 

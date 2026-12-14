@@ -14,7 +14,11 @@ corrompe los bloques.
 También se cambió la estética a **blanco y negro**, se agrandó la tipografía, se
 quitó todo el sonido y se agregó un **modo ventana chiquita** para usar la app
 como una ventana flotante. El APK ahora declara `android.permission.INTERNET`,
-necesario para bajar archivos.
+necesario para bajar archivos, y trae un **panel de actualización** que consulta
+`version.json`.
+
+La 2.0.0 instalada no tiene ese chequeo: no se puede avisar desde el servidor
+porque el APK trae el código adentro. Ese primer salto a la 2.1.0 es manual.
 
 ## 2. Cambios de la 2.1
 
@@ -22,8 +26,8 @@ necesario para bajar archivos.
 
 - Comandos: `wget`, `curl`, `descargar`, `traer`, `files`, `cat`, `save`, `cp`,
   `rm`, `df`, además de los anteriores (`ls`, `find`, `open`, `new`, `import`,
-  `export`, `zip`, `theme`, `smoke`, `window`, `stats`, `wipe`, `clear`, `exit`,
-  `help`).
+  `export`, `zip`, `theme`, `smoke`, `window`, `update`, `stats`, `wipe`,
+  `clear`, `exit`, `help`).
 - Botones de pegar, copiar salida, ver archivos y limpiar.
 - Historial con flechas, autocompletado con `Tab` y `Ctrl+L`.
 - Descargas con progreso, corte a los 3 minutos y límite de **120 MB**.
@@ -53,7 +57,22 @@ necesario para bajar archivos.
 - Se corrigió el cierre de los diálogos: antes el clic en el fondo nunca cerraba
   porque la condición estaba invertida.
 
-### 2.4 APK
+### 2.4 Actualizaciones
+
+- `version.json` publica la última versión, el APK y las notas.
+- Al arrancar, el APK consulta `version.json` con un timeout de 15 s y guarda la
+  respuesta 6 horas. Si hay una versión mayor, muestra el panel. Si Pages falla,
+  prueba el mismo archivo en `raw.githubusercontent.com`.
+- El aviso automático no se abre encima del editor, la terminal ni otro diálogo;
+  se pospone para el próximo arranque o desbloqueo.
+- El panel tiene “descargar apk”, “ver release”, “copiar enlace” y “después”.
+- “Después” guarda el tag para no volver a mostrar el mismo aviso en cada
+  arranque. La búsqueda manual desde el menú o `update` siempre lo muestra.
+- El botón abre el navegador del sistema con un método nuevo del puente nativo
+  (`CodeAgendaNative.openUrl`), no navega dentro del WebView.
+- La comparación de versiones es numérica (`2.1.0` < `2.1.1` < `2.2.0`).
+
+### 2.5 APK
 
 - `versionCode 20100`, `versionName "2.1.0"`.
 - `AndroidManifest.xml` declara `android.permission.INTERNET`.
@@ -61,6 +80,13 @@ necesario para bajar archivos.
   nativas no choquen con CORS.
 - Colores nativos, splash y barras en negro/blanco.
 - Se mantiene `usesCleartextTraffic="false"`: la terminal solo acepta HTTPS.
+- Los tags `v*` compilan una APK **release firmada** con un keystore estable y
+  la publican como release. Los pushes a `main` solo generan el artifact debug.
+- La 2.0.0 se firmó con una clave debug efímera; por eso Android puede pedir
+  desinstalarla antes de instalar la 2.1.0. El artifact de prueba
+  `codeagenda-debug-apk` de Actions también usa una clave debug del runner y
+  hay que desinstalarlo una vez. Después de ese salto, las firmas son estables
+  y el panel puede actualizar sin desinstalar.
 
 ## 3. Seguridad
 
@@ -101,6 +127,8 @@ Se ejecutó `app.js` real dentro de jsdom con un `localStorage` y un
 - cambio de tema y modo ventana;
 - apertura de la terminal y comandos `help`, `stats`, `files`, `theme` y
   `window`;
+- el panel de actualización con un `version.json` simulado y la comparación de
+  versiones;
 - que no queden referencias a sonido (`settings.sound`, `unlockAudio`).
 
 Resultado: **OK**.
@@ -121,7 +149,7 @@ con CORS quedan en el checklist de publicación.
 ### 4.4 Service worker
 
 - `CORE_ASSETS` incluye los archivos de la 2.1 y la versión de caché es
-  `codeagenda-v2.1.0`.
+  `codeagenda-v2.1.0-r2`.
 - Al activarse borra cachés viejas.
 - La página offline usa fondo negro y letra blanca.
 
@@ -151,8 +179,35 @@ cd native/android
 ```
 
 La firma usa `keystore.properties` si existe. **No** se versiona ese archivo ni
-la clave. Si se cambia la clave de firma, Android rechaza la actualización
-encima de la app anterior: hay que desinstalar y volver a instalar.
+la clave. El workflow lee estos secretos del repositorio:
+
+- `ANDROID_KEYSTORE_BASE64`: el `.p12` en base64.
+- `ANDROID_KEYSTORE_PASSWORD`: contraseña del keystore.
+- `ANDROID_KEY_PASSWORD`: contraseña de la clave (puede ser la misma).
+
+El keystore es **PKCS12**, alias `codeagenda`. Una copia queda fuera del repo,
+en `~/codeagenda-release/` del teléfono. Si se pierde, los releases futuros no
+pueden actualizar encima de los instalados. Guardá esa carpeta.
+
+Huella SHA-256 del certificado de firma:
+
+```text
+C6:04:C2:00:FC:A2:33:90:58:D4:C4:09:99:C3:71:DD:
+47:53:06:55:06:5F:FD:48:0E:2F:B8:C8:AB:86:0B:38
+```
+
+Para comprobar que un APK salió con esta clave:
+
+```bash
+keytool -printcert -jarfile codeagenda-2.1.0.apk
+```
+
+Crear un tag dispara el build release y publica el APK:
+
+```bash
+git tag v2.1.0
+git push origin v2.1.0
+```
 
 Antes de publicar:
 
@@ -161,7 +216,11 @@ Antes de publicar:
 - [ ] Probar `wget` de un archivo real en el APK.
 - [ ] Probar guardar/compartir una descarga.
 - [ ] Probar que “borrar todo” limpia bloques y descargas.
-- [ ] Verificar el APK con `apksigner verify`.
+- [ ] Verificar el APK con `apksigner verify` y que la huella coincida.
+- [ ] Instalar la 2.1.0 encima de una 2.1.0 anterior (misma firma).
+- [ ] Probar el panel con una `version.json` de prueba más nueva.
+- [ ] Actualizar `version.json` después del release.
+- [ ] Avisar que la 2.0.0 necesita desinstalación manual una vez.
 
 ## 6. Riesgos residuales
 
@@ -171,15 +230,19 @@ Antes de publicar:
 | CORS en la web | Algunas URLs no bajan | Usar el APK o un servidor con CORS |
 | Archivos de 120 MB | Uso de memoria y disco | Límite duro y progreso visible |
 | URL maliciosa | Contenido no confiable | No se ejecuta; se guarda como Blob y se normaliza el nombre |
+| `version.json` caído o viejo | No aparece el aviso | Se cachea 6 h, hay búsqueda manual y el release sigue disponible |
+| Firma distinta | Android no instala encima | Keystore estable en secretos; aviso de desinstalar una vez para la 2.0.0 |
 | Service worker viejo | Queda una versión anterior cacheada | `VERSION` nueva y limpieza al activar |
 
 ## 7. Checklist de publicación web
 
-- [ ] Subir `index.html`, `styles.css`, `app.js`, `sw.js`, `manifest.json` y
-      `security-headers.json`.
+- [ ] Subir `index.html`, `styles.css`, `app.js`, `sw.js`, `manifest.json`,
+      `version.json` y `security-headers.json`.
 - [ ] Confirmar que la CSP permite `connect-src https:`.
 - [ ] Probar la terminal en HTTPS.
 - [ ] Probar el modo ventana chiquita en un teléfono.
 - [ ] Confirmar que no hay sonido en ninguna acción.
 - [ ] Revisar que los bloques viejos migren de tema sin perderse.
-- [ ] Publicar el APK 2.1.0 y actualizar el enlace del README.
+- [ ] Publicar el tag `v2.1.0`, verificar el release y actualizar el enlace del
+      README.
+- [ ] Confirmar que `version.json` apunta al asset del release.

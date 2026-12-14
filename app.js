@@ -15,6 +15,16 @@
 
   const MAX_CODE = 400000;          // ~400 KB por bloque
   const MAX_BLOCKS = 2000;
+  const APP_VERSION = '2.1.0';
+  // Pages es lo normal; raw es el paracaídas si Pages tarda o falla.
+  const UPDATE_INFO_URLS = [
+    'https://papiromesa-ux.github.io/AGENDA/version.json',
+    'https://raw.githubusercontent.com/papiromesa-ux/AGENDA/main/version.json'
+  ];
+  const UPDATE_CACHE_KEY = 'codeagenda.update.cache.v1';
+  const UPDATE_SKIP_KEY = 'codeagenda.update.skip.v1';
+  const UPDATE_CHECK_MS = 6 * 60 * 60 * 1000;
+
   const PAGE = 24;
   const HIGHLIGHT_LIMIT = 25000;
   const PREVIEW_CHARS = 4000;
@@ -1795,7 +1805,7 @@
     });
   }
 
-  [dlgEditor, dlgViewer, dlgConfirm, dlgPass, $('#dlg-menu'), $('#dlg-console'), $('#dlg-remind')].forEach(bindDialogBasics);
+  [dlgEditor, dlgViewer, dlgConfirm, dlgPass, $('#dlg-menu'), $('#dlg-console'), $('#dlg-remind'), $('#dlg-update')].forEach(bindDialogBasics);
 
   /* ============================== TERMINAL ============================== */
 
@@ -1809,7 +1819,7 @@
   const COMMANDS = [
     'help', 'wget', 'curl', 'descargar', 'traer', 'files', 'cat', 'save', 'cp', 'rm',
     'df', 'ls', 'find', 'open', 'new', 'import', 'export', 'zip', 'theme', 'smoke',
-    'window', 'haptics', 'lock', 'share', 'stats', 'wipe', 'clear', 'exit'
+    'window', 'haptics', 'lock', 'share', 'update', 'stats', 'wipe', 'clear', 'exit'
   ];
 
   function setTermStatus(text) {
@@ -1840,7 +1850,7 @@
       '  ls · find <texto> · open <n>',
       '  new · import · export · zip',
       '  theme [noche|dia] · smoke [full|low|off]',
-      '  window · stats · wipe · clear · exit',
+      '  window · update · stats · wipe · clear · exit',
       '',
       'pegá una URL con el botón “pegar” y dale enter.'
     ].join('\n'), 'dim');
@@ -1977,6 +1987,7 @@
       'descargas:      ' + files.length + ' archivo(s) · ' + fmtBytes(fileBytes),
       'conexión:       ' + (navigator.onLine ? 'online' : 'offline'),
       'service worker: ' + sw,
+      'versión:        ' + APP_VERSION,
       'plataforma:     ' + (isNative() ? 'APK nativa' : 'web'),
       'cifrado:        ' + (cryptoAvailable() ? 'WebCrypto' : 'no disponible'),
       'tema/humo:      ' + settings.theme + ' / ' + settings.smoke,
@@ -2211,7 +2222,8 @@
 
         case 'update':
         case 'actualizar':
-          await checkForUpdate(true);
+          if (isNative()) await checkRelease(true);
+          else await checkForUpdate(true);
           return;
 
         case 'clear':
@@ -2350,6 +2362,11 @@
         dlgMenu.close();
         await promptInstall();
         break;
+      case 'update':
+        dlgMenu.close();
+        if (isNative()) await checkRelease(true);
+        else await checkForUpdate(true);
+        break;
       case 'stats':
         dlgMenu.close();
         openConsole('stats');
@@ -2400,6 +2417,159 @@
     }
     toast('Para instalar: Android → menú ⋮ → “Instalar app”. iPhone → Compartir → “Añadir a pantalla de inicio”.', 'warn', 9000);
   }
+
+  /* =========================== ACTUALIZACIÓN ============================ */
+  // El APK no se actualiza solo: pregunta por version.json y avisa con un panel.
+  // La 2.0 instalada no trae este chequeo, así que esa gente tiene que instalar
+  // la 2.1 una vez a mano; de ahí en adelante el aviso sale solito.
+
+  const dlgUpdate = $('#dlg-update');
+  let lastUpdateTag = '';
+
+  function versionParts(value) {
+    return String(value || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  }
+
+  function versionNewer(candidate, current) {
+    const a = versionParts(candidate);
+    const b = versionParts(current);
+    const total = Math.max(a.length, b.length);
+    for (let i = 0; i < total; i++) {
+      const x = a[i] || 0;
+      const y = b[i] || 0;
+      if (x > y) return true;
+      if (x < y) return false;
+    }
+    return false;
+  }
+
+  async function fetchUpdateInfo(force) {
+    if (!force) {
+      const raw = lsGet(UPDATE_CACHE_KEY);
+      if (raw) {
+        try {
+          const cached = JSON.parse(raw);
+          if (cached && cached.info && Date.now() - (cached.at || 0) < UPDATE_CHECK_MS) {
+            return cached.info;
+          }
+        } catch (_) { /* caché rota: seguimos */ }
+      }
+    }
+    let lastError = null;
+    for (const base of UPDATE_INFO_URLS) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15000);
+      try {
+        const res = await fetch(base + '?t=' + Date.now(), {
+          method: 'GET',
+          credentials: 'omit',
+          cache: 'no-store',
+          redirect: 'follow',
+          signal: controller.signal
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const info = await res.json();
+        const link = String(info && (info.apk || info.page) || '');
+        if (!info || !info.version || !/^https:\/\//i.test(link)) {
+          throw new Error('respuesta inválida');
+        }
+        lsSet(UPDATE_CACHE_KEY, JSON.stringify({ at: Date.now(), info: info }));
+        return info;
+      } catch (err) {
+        lastError = err;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    throw lastError || new Error('sin respuesta');
+  }
+
+  function markUpdateSeen() {
+    if (lastUpdateTag) lsSet(UPDATE_SKIP_KEY, lastUpdateTag);
+  }
+
+  function showUpdatePanel(info) {
+    if (!dlgUpdate) return;
+    lastUpdateTag = String(info.tag || info.version || '');
+    $('#u-version').textContent = 'versión ' + String(info.version).replace(/^v/i, '');
+    $('#u-current').textContent = 'tenés instalada la ' + APP_VERSION + '.';
+    $('#u-notes').textContent = String(info.notes || 'Hay una versión nueva lista para instalar.');
+    const page = String(info.page || info.apk || '');
+    const apk = String(info.apk || page);
+    $('#u-link').textContent = page;
+    $('#u-link').dataset.url = page;
+    $('#u-download').dataset.apk = apk;
+    showSheet(dlgUpdate);
+  }
+
+  async function openExternal(url) {
+    if (!/^https:\/\//i.test(String(url || ''))) {
+      toast('el enlace de descarga no es seguro.', 'warn');
+      return;
+    }
+    if (isNative()) {
+      try {
+        await nativeCall('CodeAgendaNative', 'openUrl', { url: url });
+        return;
+      } catch (_) { /* seguimos con el navegador web */ }
+    }
+    try {
+      const win = window.open(url, '_blank', 'noopener');
+      if (!win) location.href = url;
+    } catch (_) {
+      location.href = url;
+    }
+  }
+
+  async function checkRelease(manual) {
+    if (!navigator.onLine) {
+      if (manual) toast('no hay internet para revisar.', 'warn');
+      return;
+    }
+    if (manual) toast('buscando actualización…');
+    try {
+      const info = await fetchUpdateInfo(!!manual);
+      if (!versionNewer(info.version, APP_VERSION)) {
+        if (manual) toast('ya estás al día: ' + APP_VERSION, 'ok');
+        return;
+      }
+      const tag = String(info.tag || info.version || '');
+      if (!manual && lsGet(UPDATE_SKIP_KEY) === tag) return;
+      // El aviso automático no interrumpe el editor ni la terminal.
+      if (!manual && document.querySelector('dialog[open]')) return;
+      showUpdatePanel(info);
+    } catch (err) {
+      console.warn('[codeagenda] actualización:', err);
+      if (manual) toast('no pude revisar la actualización. Probá más tarde.', 'warn');
+    }
+  }
+
+  function maybeAutoUpdate() {
+    if (!isNative() || lockVisible() || !navigator.onLine) return;
+    if (document.querySelector('dialog[open]')) return;
+    checkRelease(false).catch(() => {});
+  }
+
+  if (dlgUpdate) {
+    dlgUpdate.addEventListener('close', markUpdateSeen);
+    const uDownload = $('#u-download');
+    if (uDownload) uDownload.addEventListener('click', () => {
+      openExternal(uDownload.dataset.apk || '').catch(() => toast('no pude abrir el navegador.', 'warn'));
+    });
+    const uPage = $('#u-page');
+    if (uPage) uPage.addEventListener('click', () => {
+      const url = $('#u-link') && $('#u-link').dataset.url;
+      openExternal(url || '').catch(() => toast('no pude abrir el navegador.', 'warn'));
+    });
+    const uCopy = $('#u-copy');
+    if (uCopy) uCopy.addEventListener('click', async () => {
+      const url = ($('#u-link') && $('#u-link').dataset.url) || ($('#u-download') && $('#u-download').dataset.apk) || '';
+      const ok = await copyText(url);
+      toast(ok ? 'enlace copiado.' : 'no pude copiar el enlace.', ok ? 'ok' : 'err');
+    });
+  }
+
+  /* ======================= ACTUALIZACIÓN DE LA WEB ====================== */
 
   function showUpdateBar() {
     const bar = $('#update-bar');
@@ -2548,6 +2718,7 @@
       if (ok) {
         el.hidden = true;
         beep('ok');
+        setTimeout(maybeAutoUpdate, 1200);
       } else if (msg) {
         msg.textContent = 'No se pudo verificar. Probá de nuevo.';
       }
@@ -2709,6 +2880,8 @@
     initNativeReminders();
     consumeNativeShared();
     lockNow();
+    // Damos tiempo a que termine el arranque y revisamos una vez cada 6 horas.
+    setTimeout(maybeAutoUpdate, 3000);
   }
 
   /* ============================== DIAGNÓSTICO =========================== */

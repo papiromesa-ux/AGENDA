@@ -1,0 +1,8 @@
+{
+  "version": "2.1.0",
+  "tag": "v2.1.0",
+  "released": "2026-12-13",
+  "apk": "https://github.com/papiromesa-ux/AGENDA/releases/download/v2.1.0/codeagenda-2.1.0.apk",
+  "page": "https://github.com/papiromesa-ux/AGENDA/releases/tag/v2.1.0",
+  "notes": "Terminal de descargas con wget/curl, archivos en IndexedDB, modo ventana chiquita, temas noche/día, sin sonido y APK con permiso de internet."
+}

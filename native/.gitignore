@@ -11,4 +11,5 @@ android/app/src/main/assets/public/
 .DS_Store
 *.jks
 *.keystore
+*.p12
 keystore.properties

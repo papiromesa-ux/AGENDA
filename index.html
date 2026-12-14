@@ -328,13 +328,14 @@
         <button type="button" data-cmd="lock" class="native-only" id="menu-lock-item" hidden><span>bloqueo</span><small id="menu-lock">off</small></button>
         <button type="button" data-cmd="share-app" class="native-only" id="menu-share-app" hidden><span>compartir app</span><small>APK</small></button>
         <button type="button" data-cmd="install" id="menu-install"><span>instalar</span><small>pwa</small></button>
+        <button type="button" data-cmd="update"><span>buscar actualización</span><small>2.1.0</small></button>
         <hr />
         <button type="button" data-cmd="stats"><span>diagnóstico</span><small>local</small></button>
         <button type="button" data-cmd="help"><span>ayuda</span><small>?</small></button>
         <button type="button" class="danger" data-cmd="wipe"><span>borrar todo</span><small>sin vuelta</small></button>
       </div>
       <footer class="sheet-foot menu-foot">
-        <span class="mono-dim">codeagenda 2.1</span>
+        <span class="mono-dim">codeagenda 2.1.0</span>
       </footer>
     </div>
   </dialog>
@@ -360,6 +361,30 @@
         <input id="console-in" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="wget https://… · help" aria-label="Comando" />
         <button class="btn tiny" type="submit">↵</button>
       </form>
+    </div>
+  </dialog>
+
+  <!-- Aviso de actualización del APK. -->
+  <dialog id="dlg-update" class="sheet dlg update" aria-labelledby="u-title">
+    <div class="sheet-inner">
+      <header class="sheet-head">
+        <h2 id="u-title">actualización</h2>
+        <button class="x" type="button" data-close aria-label="Cerrar">✕</button>
+      </header>
+      <div class="sheet-body update-body">
+        <p class="update-kicker">hay una versión nueva</p>
+        <p class="update-version" id="u-version">versión 2.1.0</p>
+        <p class="update-current mono-dim" id="u-current"></p>
+        <p class="update-notes" id="u-notes"></p>
+        <p class="update-link mono-dim" id="u-link"></p>
+        <p class="update-warning">Esto no se actualiza solo. Bajá el APK y abrilo. Si venís de la 2.0 o de un APK de prueba, puede pedir desinstalar la vieja porque cambió la firma: exportá un backup antes.</p>
+      </div>
+      <footer class="sheet-foot update-foot">
+        <button class="btn ghost" id="u-copy" type="button">copiar enlace</button>
+        <button class="btn ghost" id="u-page" type="button">ver release</button>
+        <button class="btn primary" id="u-download" type="button">descargar apk</button>
+        <button class="btn ghost" data-close type="button">después</button>
+      </footer>
     </div>
   </dialog>
 
